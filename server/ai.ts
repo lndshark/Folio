@@ -1,0 +1,594 @@
+import { GoogleGenAI } from '@google/genai';
+import type {
+  AIProviderId,
+  BookProject,
+  PlotTwistSuggestion,
+  ProviderStatus,
+  SeriesContextPayload,
+} from '../src/types/studio';
+import {
+  getEffectiveLocalLlmBaseUrl,
+  getEffectiveLocalLlmModel,
+  getEffectiveSecret,
+} from './settings';
+
+const OPENAI_BASE_URL = 'https://api.openai.com/v1';
+const GROK_BASE_URL = 'https://api.x.ai/v1';
+
+const GEMINI_MODELS = ['gemini-helium', 'gemini-3.5-flash-lite'];
+const OPENAI_MODELS = ['gpt-4.1', 'gpt-4o', 'gpt-4o-mini'];
+const GROK_MODELS = ['grok-3', 'grok-3-mini', 'grok-2-latest'];
+
+let cachedGeminiClient: GoogleGenAI | null = null;
+
+function getGeminiClient(): GoogleGenAI {
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
+    throw new Error(
+      'Gemini API key is not configured on the server. Set GEMINI_API_KEY in Settings > Secrets or your Docker environment.'
+    );
+  }
+  if (!cachedGeminiClient) {
+    cachedGeminiClient = new GoogleGenAI({
+      apiKey,
+      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+    });
+  }
+  return cachedGeminiClient;
+}
+
+async function discoverLocalModels(baseUrl: string): Promise<string[]> {
+  const fallbackModel = getEffectiveLocalLlmModel();
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 1600);
+  try {
+    const headers: Record<string, string> = {};
+    const token = getEffectiveSecret('LOCAL_LLM_API_KEY');
+    if (token) {
+      headers.Authorization = `Bearer ${token}`;
+    }
+    const res = await fetch(`${baseUrl}/models`, {
+      method: 'GET',
+      headers,
+      signal: controller.signal,
+    });
+    if (!res.ok) return [fallbackModel];
+    const data = (await res.json()) as { data?: Array<{ id?: string }> };
+    const ids = (data.data ?? [])
+      .map((item) => item.id?.trim())
+      .filter((id): id is string => Boolean(id));
+    if (ids.length === 0) return [fallbackModel];
+    return Array.from(new Set([fallbackModel, ...ids])).slice(0, 20);
+  } catch {
+    return [fallbackModel];
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function getProvidersStatus(): Promise<ProviderStatus[]> {
+  const geminiConfigured = Boolean(
+    process.env.GEMINI_API_KEY?.trim() &&
+      process.env.GEMINI_API_KEY?.trim() !== 'MY_GEMINI_API_KEY'
+  );
+  const openaiConfigured = Boolean(getEffectiveSecret('OPENAI_API_KEY'));
+  const grokConfigured = Boolean(getEffectiveSecret('XAI_API_KEY'));
+  const localBaseUrl = getEffectiveLocalLlmBaseUrl();
+  const localDefaultModel = getEffectiveLocalLlmModel();
+
+  let localReachable = false;
+  let localModels = [localDefaultModel];
+  if (localBaseUrl) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 1500);
+    try {
+      const headers: Record<string, string> = {};
+      const token = getEffectiveSecret('LOCAL_LLM_API_KEY');
+      if (token) {
+        headers.Authorization = `Bearer ${token}`;
+      }
+      const res = await fetch(`${localBaseUrl}/models`, {
+        method: 'GET',
+        headers,
+        signal: controller.signal,
+      });
+      if (res.ok) {
+        localReachable = true;
+        localModels = await discoverLocalModels(localBaseUrl);
+      }
+    } catch {
+      localReachable = false;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  return [
+    {
+      id: 'gemini',
+      name: 'Gemini',
+      configured: geminiConfigured,
+      envVar: 'GEMINI_API_KEY',
+      models: GEMINI_MODELS,
+      defaultModel: GEMINI_MODELS[0],
+      note: geminiConfigured
+        ? 'Connected via server-side Gemini Interactions API.'
+        : 'Set GEMINI_API_KEY in Settings > Secrets or Docker .env.',
+    },
+    {
+      id: 'local',
+      name: 'Local LLM',
+      configured: Boolean(localBaseUrl && localReachable),
+      envVar: 'LOCAL_LLM_BASE_URL',
+      models: localModels,
+      defaultModel: localModels[0] || localDefaultModel,
+      endpointLabel: localBaseUrl || 'Not set (e.g. http://localhost:11434/v1)',
+      note:
+        localBaseUrl && localReachable
+          ? 'OpenAI-compatible local runtime reachable (Ollama / LM Studio).'
+          : 'Run Ollama or LM Studio and choose a local preset in Settings.',
+    },
+    {
+      id: 'openai',
+      name: 'OpenAI',
+      configured: openaiConfigured,
+      envVar: 'OPENAI_API_KEY',
+      models: OPENAI_MODELS,
+      defaultModel: OPENAI_MODELS[0],
+      note: openaiConfigured
+        ? 'Connected via server-side OpenAI proxy.'
+        : 'Configure OPENAI_API_KEY in Settings or your Docker environment.',
+    },
+    {
+      id: 'grok',
+      name: 'Grok (xAI)',
+      configured: grokConfigured,
+      envVar: 'XAI_API_KEY',
+      models: GROK_MODELS,
+      defaultModel: GROK_MODELS[0],
+      note: grokConfigured
+        ? 'Connected via server-side xAI proxy.'
+        : 'Configure XAI_API_KEY in Settings or your Docker environment.',
+    },
+  ];
+}
+
+export function buildStoryContextBlock(params: {
+  book: BookProject;
+  activeChapterId?: string;
+  includeCharacters?: boolean;
+  includeOutline?: boolean;
+  includeChapter?: boolean;
+  includeSeries?: boolean;
+  seriesContext?: SeriesContextPayload | null;
+}): string {
+  const {
+    book,
+    activeChapterId,
+    includeCharacters = true,
+    includeOutline = true,
+    includeChapter = true,
+    includeSeries = true,
+    seriesContext,
+  } = params;
+  const sections: string[] = [];
+
+  sections.push(
+    `MANUSCRIPT METADATA\nTitle: ${book.metadata.title}${book.metadata.subtitle ? ` — ${book.metadata.subtitle}` : ''}${book.seriesOrder ? `\nSeries Volume: Book ${book.seriesOrder}` : ''}\nAuthor: ${book.metadata.author}\nGenre: ${book.metadata.genre}\nSynopsis: ${book.metadata.synopsis}`
+  );
+
+  if (includeSeries && seriesContext?.series) {
+    const { series, priorBooks } = seriesContext;
+    const seriesLines: string[] = [
+      `Series Title: ${series.title}`,
+      series.premise ? `Series Premise: ${series.premise}` : '',
+    ].filter(Boolean);
+
+    const activeLedger = series.continuityLedger.filter(
+      (entry) => entry.includeInContext
+    );
+    if (activeLedger.length > 0) {
+      seriesLines.push(
+        'Established Continuity Facts:\n' +
+          activeLedger
+            .map((e) => `- [${e.category}] ${e.title}: ${e.details}`)
+            .join('\n')
+      );
+    }
+
+    if (priorBooks && priorBooks.length > 0) {
+      const priorText = priorBooks
+        .map((pb) => {
+          const chLines = pb.chapterSummaries
+            .filter((c) => c.summary.trim())
+            .map((c) => `    * ${c.title}: ${c.summary}`)
+            .join('\n');
+          const resLines = pb.characterResolutions
+            .filter((r) => r.resolution.trim())
+            .map((r) => `    * ${r.name}: ${r.resolution}`)
+            .join('\n');
+          return (
+            `  - Book ${pb.seriesOrder ?? '?'}: ${pb.title}\n` +
+            (pb.synopsis ? `    Synopsis: ${pb.synopsis}\n` : '') +
+            (chLines ? `    Key Events:\n${chLines}\n` : '') +
+            (resLines ? `    Prior Character Resolutions:\n${resLines}` : '')
+          ).trimEnd();
+        })
+        .join('\n');
+      seriesLines.push(`Prior Volumes in Series:\n${priorText}`);
+    }
+
+    sections.push(`SERIES CONTINUITY BIBLE\n${seriesLines.join('\n\n')}`);
+  }
+
+  if (includeCharacters) {
+    const activeChars = book.characters.filter((c) => c.includeInContext);
+    const localNames = new Set(
+      activeChars.map((c) => c.name.trim().toLowerCase())
+    );
+    const extraSharedChars =
+      includeSeries && seriesContext?.series
+        ? seriesContext.series.sharedCharacters.filter(
+            (sc) =>
+              sc.includeInContext &&
+              !localNames.has(sc.name.trim().toLowerCase())
+          )
+        : [];
+    const combinedChars = [...activeChars, ...extraSharedChars];
+
+    if (combinedChars.length > 0) {
+      const charLines = combinedChars.map(
+        (c) =>
+          `- ${c.name} (${c.role}${c.archetype ? `, ${c.archetype}` : ''})\n` +
+          `  Voice & Appearance: ${c.appearanceAndVoice}\n` +
+          `  Motivation: ${c.motivation}\n` +
+          `  Core Flaw/Wound: ${c.flawOrWound}\n` +
+          `  Relationships: ${c.relationships}\n` +
+          `  Character Arc: Start="${c.arc.startingState}" -> Midpoint="${c.arc.midpointShift}" -> Resolution="${c.arc.resolution}"`
+      );
+      sections.push(`CHARACTER BIBLES & ARCS\n${charLines.join('\n')}`);
+    }
+  }
+
+  if (includeOutline && book.outline.length > 0) {
+    const outlineLines = book.outline.map(
+      (b, idx) =>
+        `${idx + 1}. [${b.act} | Tension: ${b.tension}] ${b.title}: ${b.summary}`
+    );
+    sections.push(`STORY OUTLINE\n${outlineLines.join('\n')}`);
+  }
+
+  if (includeChapter && activeChapterId) {
+    const ch = book.chapters.find((c) => c.id === activeChapterId);
+    if (ch) {
+      const excerpt =
+        ch.content.length > 10000
+          ? `${ch.content.slice(0, 10000)}\n...[truncated for length]`
+          : ch.content;
+      sections.push(
+        `ACTIVE CHAPTER\nTitle: ${ch.title}\nSummary: ${ch.summary}\nCurrent Draft:\n${excerpt}`
+      );
+    }
+  }
+
+  return sections.join('\n\n---\n\n');
+}
+
+interface StreamOptions {
+  provider: AIProviderId;
+  model: string;
+  systemPrompt: string;
+  messages: Array<{ role: 'user' | 'assistant'; content: string }>;
+  onDelta: (chunk: string) => void;
+}
+
+async function streamOpenAICompatible(
+  endpointUrl: string,
+  apiKey: string | undefined,
+  opts: StreamOptions
+): Promise<void> {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+  };
+  if (apiKey) {
+    headers.Authorization = `Bearer ${apiKey}`;
+  }
+
+  const response = await fetch(`${endpointUrl}/chat/completions`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      model: opts.model,
+      stream: true,
+      messages: [
+        { role: 'system', content: opts.systemPrompt },
+        ...opts.messages,
+      ],
+    }),
+  });
+
+  if (!response.ok || !response.body) {
+    const errText = await response.text().catch(() => '');
+    throw new Error(
+      `Upstream ${opts.provider} request failed (${response.status}): ${errText.slice(0, 240) || response.statusText}`
+    );
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const lines = buffer.split('\n');
+    buffer = lines.pop() ?? '';
+
+    for (const rawLine of lines) {
+      const line = rawLine.trim();
+      if (!line.startsWith('data:')) continue;
+      const payload = line.slice(5).trim();
+      if (payload === '[DONE]') return;
+      try {
+        const parsed = JSON.parse(payload) as {
+          choices?: Array<{ delta?: { content?: string } }>;
+        };
+        const delta = parsed.choices?.[0]?.delta?.content;
+        if (delta) {
+          opts.onDelta(delta);
+        }
+      } catch {
+        // Ignore partial non-JSON keepalive lines
+      }
+    }
+  }
+}
+
+export async function streamAIResponse(opts: StreamOptions): Promise<void> {
+  if (opts.provider === 'gemini') {
+    const ai = getGeminiClient();
+    const model = GEMINI_MODELS.includes(opts.model)
+      ? opts.model
+      : GEMINI_MODELS[0];
+
+    const transcript = opts.messages
+      .map((m) => `${m.role === 'user' ? 'Writer' : 'Editor'}: ${m.content}`)
+      .join('\n\n');
+
+    const stream = await ai.interactions.create({
+      model,
+      input: transcript,
+      system_instruction: opts.systemPrompt,
+      stream: true,
+      store: false,
+    });
+
+    for await (const event of stream) {
+      if (
+        event.event_type === 'step.delta' &&
+        event.delta.type === 'text' &&
+        event.delta.text
+      ) {
+        opts.onDelta(event.delta.text);
+      }
+    }
+    return;
+  }
+
+  if (opts.provider === 'openai') {
+    const key = getEffectiveSecret('OPENAI_API_KEY');
+    if (!key) {
+      throw new Error(
+        'OpenAI is not configured. Add OPENAI_API_KEY in Settings or your Docker environment.'
+      );
+    }
+    await streamOpenAICompatible(OPENAI_BASE_URL, key, opts);
+    return;
+  }
+
+  if (opts.provider === 'grok') {
+    const key = getEffectiveSecret('XAI_API_KEY');
+    if (!key) {
+      throw new Error(
+        'Grok (xAI) is not configured. Add XAI_API_KEY in Settings or your Docker environment.'
+      );
+    }
+    await streamOpenAICompatible(GROK_BASE_URL, key, opts);
+    return;
+  }
+
+  if (opts.provider === 'local') {
+    const baseUrl = getEffectiveLocalLlmBaseUrl();
+    if (!baseUrl) {
+      throw new Error(
+        'Local LLM endpoint is not configured. Select an Ollama or LM Studio preset in Settings.'
+      );
+    }
+    await streamOpenAICompatible(
+      baseUrl,
+      getEffectiveSecret('LOCAL_LLM_API_KEY'),
+      opts
+    );
+    return;
+  }
+
+  throw new Error('Unsupported AI provider requested.');
+}
+
+async function generateJsonOpenAICompatible(
+  endpointUrl: string,
+  apiKey: string | undefined,
+  model: string,
+  systemPrompt: string,
+  userPrompt: string
+): Promise<string> {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+  };
+  if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
+
+  const res = await fetch(`${endpointUrl}/chat/completions`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      model,
+      response_format: { type: 'json_object' },
+      messages: [
+        { role: 'system', content: systemPrompt },
+        { role: 'user', content: userPrompt },
+      ],
+    }),
+  });
+
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    throw new Error(
+      `Upstream provider error (${res.status}): ${errText.slice(0, 240) || res.statusText}`
+    );
+  }
+
+  const data = (await res.json()) as {
+    choices?: Array<{ message?: { content?: string } }>;
+  };
+  return data.choices?.[0]?.message?.content?.trim() || '{"twists":[]}';
+}
+
+export async function generatePlotTwists(params: {
+  provider: AIProviderId;
+  model: string;
+  book: BookProject;
+  seriesContext?: SeriesContextPayload | null;
+  focusPrompt: string;
+  systemPrompt: string;
+}): Promise<PlotTwistSuggestion[]> {
+  const context = buildStoryContextBlock({
+    book: params.book,
+    activeChapterId: params.book.activeChapterId,
+    includeCharacters: true,
+    includeOutline: true,
+    includeChapter: true,
+    includeSeries: true,
+    seriesContext: params.seriesContext,
+  });
+
+  const userPrompt = `${context}\n\nTASK:\nPropose 4 sharp, original plot twists rooted directly in the Character Bibles, Character Arcs, and Story Outline above. Each twist must heighten pacing, challenge a character's core flaw or hidden motivation, and include a concrete foreshadowing clue the writer can plant earlier.\n${params.focusPrompt ? `Additional writer focus: ${params.focusPrompt}\n` : ''}Return JSON with a top-level "twists" array.`;
+
+  const systemInstruction = `${params.systemPrompt}\n\nYou must respond strictly with valid JSON matching the requested schema.`;
+
+  let rawJson = '';
+
+  if (params.provider === 'gemini') {
+    const ai = getGeminiClient();
+    const model = GEMINI_MODELS.includes(params.model)
+      ? params.model
+      : GEMINI_MODELS[0];
+
+    const interaction = await ai.interactions.create({
+      model,
+      input: userPrompt,
+      system_instruction: systemInstruction,
+      store: false,
+      response_format: {
+        type: 'text',
+        mime_type: 'application/json',
+        schema: {
+          type: 'object',
+          properties: {
+            twists: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  title: { type: 'string' },
+                  twistSummary: { type: 'string' },
+                  characterArcImpact: { type: 'string' },
+                  foreshadowingClue: { type: 'string' },
+                  pacingEffect: { type: 'string' },
+                  suggestedAct: {
+                    type: 'string',
+                    enum: ['Act I', 'Act II', 'Act III'],
+                  },
+                },
+                required: [
+                  'title',
+                  'twistSummary',
+                  'characterArcImpact',
+                  'foreshadowingClue',
+                  'pacingEffect',
+                  'suggestedAct',
+                ],
+              },
+            },
+          },
+          required: ['twists'],
+        },
+      },
+    });
+    rawJson = interaction.output_text?.trim() || '{"twists":[]}';
+  } else if (params.provider === 'openai') {
+    const key = getEffectiveSecret('OPENAI_API_KEY');
+    if (!key)
+      throw new Error('OPENAI_API_KEY is not configured. Set it in Settings.');
+    rawJson = await generateJsonOpenAICompatible(
+      OPENAI_BASE_URL,
+      key,
+      params.model,
+      systemInstruction,
+      userPrompt
+    );
+  } else if (params.provider === 'grok') {
+    const key = getEffectiveSecret('XAI_API_KEY');
+    if (!key)
+      throw new Error('XAI_API_KEY is not configured. Set it in Settings.');
+    rawJson = await generateJsonOpenAICompatible(
+      GROK_BASE_URL,
+      key,
+      params.model,
+      systemInstruction,
+      userPrompt
+    );
+  } else if (params.provider === 'local') {
+    const baseUrl = getEffectiveLocalLlmBaseUrl();
+    if (!baseUrl) {
+      throw new Error(
+        'Local LLM endpoint is not configured. Select a preset in Settings.'
+      );
+    }
+    rawJson = await generateJsonOpenAICompatible(
+      baseUrl,
+      getEffectiveSecret('LOCAL_LLM_API_KEY'),
+      params.model,
+      systemInstruction,
+      userPrompt
+    );
+  } else {
+    throw new Error('Unsupported AI provider.');
+  }
+
+  // Extract JSON safely even if a local model wraps it in markdown fences
+  const cleaned = rawJson
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+
+  const parsed = JSON.parse(cleaned) as {
+    twists?: Array<Partial<PlotTwistSuggestion>>;
+  };
+  const list = Array.isArray(parsed.twists) ? parsed.twists : [];
+
+  return list.slice(0, 6).map((item, idx) => ({
+    id: `twist-${Date.now()}-${idx}`,
+    title: String(item.title || `Twist Proposal ${idx + 1}`),
+    twistSummary: String(item.twistSummary || ''),
+    characterArcImpact: String(item.characterArcImpact || ''),
+    foreshadowingClue: String(item.foreshadowingClue || ''),
+    pacingEffect: String(item.pacingEffect || ''),
+    suggestedAct:
+      item.suggestedAct === 'Act I' ||
+      item.suggestedAct === 'Act II' ||
+      item.suggestedAct === 'Act III'
+        ? item.suggestedAct
+        : 'Act II',
+  }));
+}

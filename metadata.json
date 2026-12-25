@@ -1,0 +1,6 @@
+{
+  "name": "Folio — Creative Writing AI Studio",
+  "description": "A minimalist AI writing studio for managing chapters, character bibles, story outlines, custom system prompts, multi-provider LLMs, and EPUB/PDF/DOCX manuscript export.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

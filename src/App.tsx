@@ -1,0 +1,1323 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Loader2, PanelLeft, PanelRight } from 'lucide-react';
+import { AICowriterPanel, type AIPanelTab } from './components/AICowriterPanel';
+import { AuthScreen } from './components/AuthScreen';
+import { CharacterBibleView } from './components/CharacterBibleView';
+import { ExportStudioView } from './components/ExportStudioView';
+import { LibraryView } from './components/LibraryView';
+import { MarkdownEditor } from './components/MarkdownEditor';
+import { OutlineView } from './components/OutlineView';
+import { PromptLibraryView } from './components/PromptLibraryView';
+import { SettingsView } from './components/SettingsView';
+import { FolioLogoMark, Sidebar } from './components/Sidebar';
+import { createStarterWorkspace } from './data/starterWorkspace';
+import type {
+  AIProviderId,
+  AuthStatusResponse,
+  AuthUser,
+  BookMetadata,
+  BookProject,
+  Chapter,
+  CharacterProfile,
+  ChatMessage,
+  OutlineBeat,
+  PlotTwistSuggestion,
+  ProviderStatus,
+  SeriesContextPayload,
+  StorySeries,
+  StudioView,
+  SystemPromptPreset,
+  WorkspaceData,
+} from './types/studio';
+
+const THEME_STORAGE_KEY = 'folio_studio_theme_v1';
+
+const FALLBACK_PROVIDERS: ProviderStatus[] = [
+  {
+    id: 'gemini',
+    name: 'Gemini',
+    configured: false,
+    envVar: 'GEMINI_API_KEY',
+    models: ['gemini-helium', 'gemini-3.5-flash-lite'],
+    defaultModel: 'gemini-helium',
+    note: 'Set GEMINI_API_KEY in Settings > Secrets or Docker .env.',
+  },
+  {
+    id: 'local',
+    name: 'Local LLM',
+    configured: false,
+    envVar: 'LOCAL_LLM_BASE_URL',
+    models: ['llama3.2'],
+    defaultModel: 'llama3.2',
+    note: 'Run Ollama or LM Studio and choose a preset in Settings.',
+  },
+  {
+    id: 'openai',
+    name: 'OpenAI',
+    configured: false,
+    envVar: 'OPENAI_API_KEY',
+    models: ['gpt-4.1', 'gpt-4o', 'gpt-4o-mini'],
+    defaultModel: 'gpt-4.1',
+    note: 'Configure OPENAI_API_KEY in Settings or your Docker environment.',
+  },
+  {
+    id: 'grok',
+    name: 'Grok (xAI)',
+    configured: false,
+    envVar: 'XAI_API_KEY',
+    models: ['grok-3', 'grok-3-mini', 'grok-2-latest'],
+    defaultModel: 'grok-3',
+    note: 'Configure XAI_API_KEY in Settings or your Docker environment.',
+  },
+];
+
+export default function App() {
+  // Authentication state held strictly in React memory (never persisted to localStorage)
+  const [authChecking, setAuthChecking] = useState(true);
+  const [setupRequired, setSetupRequired] = useState(false);
+  const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
+  const [authToken, setAuthToken] = useState<string | null>(null);
+
+  const [workspace, setWorkspace] = useState<WorkspaceData>(() =>
+    createStarterWorkspace()
+  );
+  const [screen, setScreen] = useState<'library' | 'studio'>('library');
+  const [pendingSeriesHubId, setPendingSeriesHubId] = useState<string | null>(
+    null
+  );
+  const [activeView, setActiveView] = useState<StudioView>('write');
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [aiOpen, setAiOpen] = useState(true);
+  const [focusMode, setFocusMode] = useState(false);
+  const [aiTab, setAiTab] = useState<AIPanelTab>('chat');
+
+  const [darkMode, setDarkMode] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(THEME_STORAGE_KEY) === 'dark';
+    } catch {
+      return false;
+    }
+  });
+
+  const [providers, setProviders] =
+    useState<ProviderStatus[]>(FALLBACK_PROVIDERS);
+  const [selectedProvider, setSelectedProvider] =
+    useState<AIProviderId>('gemini');
+  const [selectedModel, setSelectedModel] = useState<string>('gemini-helium');
+  const [draftPromptSeed, setDraftPromptSeed] = useState<{
+    text: string;
+    targetTab: AIPanelTab;
+    nonce: number;
+  } | null>(null);
+
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const hydratedUserIdRef = useRef<string | null>(null);
+  const saveTimerRef = useRef<number | null>(null);
+
+  // Sync dark mode class on <html>
+  useEffect(() => {
+    const root = document.documentElement;
+    if (darkMode) {
+      root.classList.add('dark');
+    } else {
+      root.classList.remove('dark');
+    }
+    try {
+      localStorage.setItem(THEME_STORAGE_KEY, darkMode ? 'dark' : 'light');
+    } catch {
+      // Ignore storage errors
+    }
+  }, [darkMode]);
+
+  // Check initial authentication / first-run bootstrap status
+  const checkAuthStatus = useCallback(async () => {
+    setAuthChecking(true);
+    try {
+      const res = await fetch('/api/auth/status', { cache: 'no-store' });
+      if (res.ok) {
+        const data = (await res.json()) as AuthStatusResponse;
+        setSetupRequired(Boolean(data.setupRequired));
+      }
+    } catch {
+      // Keep default login form
+    } finally {
+      setAuthChecking(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    checkAuthStatus();
+  }, [checkAuthStatus]);
+
+  const fetchProviders = useCallback(
+    async (autoPick = false, tokenOverride?: string) => {
+      const token = tokenOverride || authToken;
+      if (!token) return;
+      try {
+        const res = await fetch('/api/providers', {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (!res.ok) return;
+        const data = (await res.json()) as { providers?: ProviderStatus[] };
+        if (Array.isArray(data.providers) && data.providers.length > 0) {
+          setProviders(data.providers);
+          if (autoPick) {
+            const preferred =
+              data.providers.find((p) => p.configured) || data.providers[0];
+            setSelectedProvider(preferred.id);
+            setSelectedModel(preferred.defaultModel);
+          }
+        }
+      } catch {
+        // Keep fallback list
+      }
+    },
+    [authToken]
+  );
+
+  // Load authenticated user's isolated workspace & providers upon sign-in
+  useEffect(() => {
+    if (!authToken || !currentUser) {
+      hydratedUserIdRef.current = null;
+      return;
+    }
+
+    let cancelled = false;
+    hydratedUserIdRef.current = null;
+
+    (async () => {
+      try {
+        const res = await fetch('/api/workspace', {
+          cache: 'no-store',
+          headers: { Authorization: `Bearer ${authToken}` },
+        });
+        if (res.ok && !cancelled) {
+          const data = (await res.json()) as WorkspaceData;
+          if (Array.isArray(data.books) && data.books.length > 0) {
+            setWorkspace({
+              ...data,
+              series: Array.isArray(data.series) ? data.series : [],
+            });
+          }
+        }
+      } catch {
+        // Keep starter workspace
+      } finally {
+        if (!cancelled) {
+          hydratedUserIdRef.current = currentUser.id;
+        }
+      }
+    })();
+
+    fetchProviders(true, authToken);
+
+    return () => {
+      cancelled = true;
+    };
+  }, [authToken, currentUser, fetchProviders]);
+
+  // Debounced persistence to authenticated user's server workspace file
+  useEffect(() => {
+    if (!authToken || !currentUser) return;
+    if (hydratedUserIdRef.current !== currentUser.id) return;
+
+    if (saveTimerRef.current) {
+      window.clearTimeout(saveTimerRef.current);
+    }
+    saveTimerRef.current = window.setTimeout(() => {
+      fetch('/api/workspace', {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${authToken}`,
+        },
+        body: JSON.stringify(workspace),
+      }).catch(() => {
+        // Silent retry on next edit
+      });
+    }, 600);
+
+    return () => {
+      if (saveTimerRef.current) {
+        window.clearTimeout(saveTimerRef.current);
+      }
+    };
+  }, [workspace, authToken, currentUser]);
+
+  const handleSignOut = async () => {
+    if (authToken) {
+      await fetch('/api/auth/logout', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${authToken}` },
+      }).catch(() => {});
+    }
+    hydratedUserIdRef.current = null;
+    setAuthToken(null);
+    setCurrentUser(null);
+    setWorkspace(createStarterWorkspace());
+    setScreen('library');
+    setPendingSeriesHubId(null);
+    setActiveView('write');
+    setFocusMode(false);
+    checkAuthStatus();
+  };
+
+  const updateActiveBook = useCallback(
+    (updater: (book: BookProject) => BookProject) => {
+      setWorkspace((prev) => ({
+        ...prev,
+        books: prev.books.map((b) =>
+          b.id === prev.activeBookId
+            ? { ...updater(b), updatedAt: new Date().toISOString() }
+            : b
+        ),
+      }));
+    },
+    []
+  );
+
+  // Loading state while checking auth/bootstrap status
+  if (authChecking) {
+    return (
+      <div className="h-screen w-screen flex items-center justify-center bg-[#FAFAFA] dark:bg-[#0E0E10] text-zinc-500">
+        <Loader2 className="w-5 h-5 animate-spin" />
+      </div>
+    );
+  }
+
+  // Gate studio behind First-Run Setup or Login screen
+  if (!authToken || !currentUser) {
+    return (
+      <AuthScreen
+        setupRequired={setupRequired}
+        darkMode={darkMode}
+        onToggleTheme={() => setDarkMode((d) => !d)}
+        onAuthenticated={(user, token) => {
+          setSetupRequired(false);
+          setCurrentUser(user);
+          setAuthToken(token);
+          setScreen('library');
+          setPendingSeriesHubId(null);
+        }}
+      />
+    );
+  }
+
+  const activeBook =
+    workspace.books.find((b) => b.id === workspace.activeBookId) ||
+    workspace.books[0];
+
+  const activeChapter =
+    activeBook.chapters.find((c) => c.id === activeBook.activeChapterId) ||
+    activeBook.chapters[0];
+
+  const activeChapterIndex = Math.max(
+    0,
+    activeBook.chapters.findIndex((c) => c.id === activeChapter.id)
+  );
+
+  const seriesList = workspace.series || [];
+  const activeSeries = activeBook.seriesId
+    ? seriesList.find((s) => s.id === activeBook.seriesId) || null
+    : null;
+
+  const seriesContext: SeriesContextPayload | null = activeSeries
+    ? {
+        series: activeSeries,
+        priorBooks: workspace.books
+          .filter(
+            (b) =>
+              b.seriesId === activeSeries.id &&
+              b.id !== activeBook.id &&
+              (b.seriesOrder ?? 999) < (activeBook.seriesOrder ?? 999)
+          )
+          .sort((a, b) => (a.seriesOrder ?? 999) - (b.seriesOrder ?? 999))
+          .map((b) => ({
+            id: b.id,
+            seriesOrder: b.seriesOrder,
+            title: b.metadata.title,
+            synopsis: b.metadata.synopsis,
+            chapterSummaries: b.chapters
+              .filter((ch) => ch.summary.trim().length > 0)
+              .map((ch) => ({ title: ch.title, summary: ch.summary })),
+            characterResolutions: b.characters
+              .filter((c) => c.arc.resolution.trim().length > 0)
+              .map((c) => ({ name: c.name, resolution: c.arc.resolution })),
+          })),
+      }
+    : null;
+
+  const handleSelectProvider = (providerId: AIProviderId) => {
+    setSelectedProvider(providerId);
+    const meta = providers.find((p) => p.id === providerId);
+    if (meta) {
+      setSelectedModel(meta.defaultModel);
+    }
+  };
+
+  // Book & Series actions
+  const handleCreateBook = (
+    input:
+      | string
+      | {
+          title: string;
+          author?: string;
+          genre?: string;
+          seriesId?: string;
+          copySharedCharacters?: boolean;
+        }
+  ) => {
+    const params = typeof input === 'string' ? { title: input } : input;
+    const now = new Date().toISOString();
+    const firstChapterId = `ch-${Date.now()}`;
+    const targetSeries = params.seriesId
+      ? seriesList.find((s) => s.id === params.seriesId)
+      : undefined;
+
+    const existingInSeries = targetSeries
+      ? workspace.books.filter((b) => b.seriesId === targetSeries.id)
+      : [];
+    const nextOrder = targetSeries
+      ? Math.max(0, ...existingInSeries.map((b) => b.seriesOrder ?? 0)) + 1
+      : undefined;
+
+    const importedCharacters: CharacterProfile[] =
+      targetSeries && params.copySharedCharacters !== false
+        ? targetSeries.sharedCharacters.map((sc, idx) => ({
+            ...sc,
+            id: `char-${Date.now()}-${idx}`,
+            sharedSourceId: sc.id,
+            arc: { ...sc.arc },
+          }))
+        : [];
+
+    const newBook: BookProject = {
+      id: `book-${Date.now()}`,
+      seriesId: targetSeries?.id,
+      seriesOrder: nextOrder,
+      activeChapterId: firstChapterId,
+      activePromptId: workspace.systemPrompts[0]?.id || '',
+      updatedAt: now,
+      metadata: {
+        title: params.title,
+        subtitle: '',
+        author: params.author || currentUser.displayName || 'Author Name',
+        genre: params.genre || 'Fiction',
+        synopsis: '',
+        dedication: '',
+        publisher: '',
+        year: String(new Date().getFullYear()),
+        coverImageUrl: '',
+      },
+      chapters: [
+        {
+          id: firstChapterId,
+          title: 'Opening Scene',
+          status: 'Draft',
+          summary: '',
+          content: '',
+          alternates: [],
+          updatedAt: now,
+        },
+      ],
+      characters: importedCharacters,
+      outline: [],
+      chatHistory: [],
+      savedTwists: [],
+    };
+    setWorkspace((prev) => ({
+      ...prev,
+      activeBookId: newBook.id,
+      books: [newBook, ...prev.books],
+    }));
+    setScreen('studio');
+    setActiveView('write');
+  };
+
+  const handleDeleteBook = (bookId: string) => {
+    setWorkspace((prev) => {
+      if (prev.books.length <= 1) return prev;
+      const remaining = prev.books.filter((b) => b.id !== bookId);
+      return {
+        ...prev,
+        books: remaining,
+        activeBookId:
+          prev.activeBookId === bookId ? remaining[0].id : prev.activeBookId,
+      };
+    });
+  };
+
+  const handleAssignBookToSeries = (
+    bookId: string,
+    seriesId: string | undefined
+  ) => {
+    setWorkspace((prev) => {
+      const targetBook = prev.books.find((b) => b.id === bookId);
+      if (!targetBook) return prev;
+
+      let nextOrder: number | undefined;
+      if (seriesId) {
+        const siblings = prev.books.filter(
+          (b) => b.seriesId === seriesId && b.id !== bookId
+        );
+        nextOrder =
+          Math.max(0, ...siblings.map((b) => b.seriesOrder ?? 0)) + 1;
+      }
+
+      return {
+        ...prev,
+        books: prev.books.map((b) =>
+          b.id === bookId
+            ? {
+                ...b,
+                seriesId: seriesId || undefined,
+                seriesOrder: nextOrder,
+                updatedAt: new Date().toISOString(),
+              }
+            : b
+        ),
+      };
+    });
+  };
+
+  const handleReorderSeriesBook = (
+    seriesId: string,
+    bookId: string,
+    direction: 'up' | 'down'
+  ) => {
+    setWorkspace((prev) => {
+      const ordered = prev.books
+        .filter((b) => b.seriesId === seriesId)
+        .sort((a, b) => (a.seriesOrder ?? 999) - (b.seriesOrder ?? 999));
+      const idx = ordered.findIndex((b) => b.id === bookId);
+      if (idx === -1) return prev;
+      const targetIdx = direction === 'up' ? idx - 1 : idx + 1;
+      if (targetIdx < 0 || targetIdx >= ordered.length) return prev;
+      const reordered = [...ordered];
+      [reordered[idx], reordered[targetIdx]] = [
+        reordered[targetIdx],
+        reordered[idx],
+      ];
+      const orderById = new Map<string, number>();
+      reordered.forEach((b, i) => orderById.set(b.id, i + 1));
+
+      return {
+        ...prev,
+        books: prev.books.map((b) =>
+          orderById.has(b.id)
+            ? { ...b, seriesOrder: orderById.get(b.id) }
+            : b
+        ),
+      };
+    });
+  };
+
+  const handleCreateSeries = (params: {
+    title: string;
+    description: string;
+    premise: string;
+  }): string => {
+    const id = `series-${Date.now()}`;
+    const newSeries: StorySeries = {
+      id,
+      title: params.title,
+      description: params.description,
+      premise: params.premise,
+      sharedCharacters: [],
+      continuityLedger: [],
+      updatedAt: new Date().toISOString(),
+    };
+    setWorkspace((prev) => ({
+      ...prev,
+      series: [newSeries, ...(prev.series || [])],
+    }));
+    return id;
+  };
+
+  const handleUpdateSeries = (
+    seriesId: string,
+    patch: Partial<StorySeries>
+  ) => {
+    setWorkspace((prev) => ({
+      ...prev,
+      series: (prev.series || []).map((s) =>
+        s.id === seriesId
+          ? { ...s, ...patch, updatedAt: new Date().toISOString() }
+          : s
+      ),
+    }));
+  };
+
+  const handleDeleteSeries = (seriesId: string) => {
+    setWorkspace((prev) => ({
+      ...prev,
+      series: (prev.series || []).filter((s) => s.id !== seriesId),
+      books: prev.books.map((b) =>
+        b.seriesId === seriesId
+          ? { ...b, seriesId: undefined, seriesOrder: undefined }
+          : b
+      ),
+    }));
+  };
+
+  const handleCopySharedCharacterToBook = (
+    sharedChar: CharacterProfile,
+    targetBookId: string
+  ) => {
+    const clone: CharacterProfile = {
+      ...sharedChar,
+      id: `char-${Date.now()}`,
+      sharedSourceId: sharedChar.id,
+      arc: { ...sharedChar.arc },
+    };
+    setWorkspace((prev) => ({
+      ...prev,
+      books: prev.books.map((b) =>
+        b.id === targetBookId
+          ? {
+              ...b,
+              characters: [...b.characters, clone],
+              updatedAt: new Date().toISOString(),
+            }
+          : b
+      ),
+    }));
+  };
+
+  const handleSyncSharedCharacterToLinkedBooks = (
+    sharedChar: CharacterProfile
+  ): number => {
+    let count = 0;
+    for (const b of workspace.books) {
+      if (b.characters.some((c) => c.sharedSourceId === sharedChar.id)) {
+        count += 1;
+      }
+    }
+    if (count === 0) return 0;
+
+    setWorkspace((prev) => ({
+      ...prev,
+      books: prev.books.map((b) => {
+        const hasMatch = b.characters.some(
+          (c) => c.sharedSourceId === sharedChar.id
+        );
+        if (!hasMatch) return b;
+        return {
+          ...b,
+          updatedAt: new Date().toISOString(),
+          characters: b.characters.map((c) =>
+            c.sharedSourceId === sharedChar.id
+              ? {
+                  ...c,
+                  name: sharedChar.name,
+                  role: sharedChar.role,
+                  archetype: sharedChar.archetype,
+                  appearanceAndVoice: sharedChar.appearanceAndVoice,
+                  motivation: sharedChar.motivation,
+                  flawOrWound: sharedChar.flawOrWound,
+                  relationships: sharedChar.relationships,
+                }
+              : c
+          ),
+        };
+      }),
+    }));
+    return count;
+  };
+
+  // Chapter actions
+  const handleUpdateChapter = (patch: Partial<Chapter>) => {
+    updateActiveBook((book) => ({
+      ...book,
+      chapters: book.chapters.map((ch) =>
+        ch.id === activeChapter.id
+          ? { ...ch, ...patch, updatedAt: new Date().toISOString() }
+          : ch
+      ),
+    }));
+  };
+
+  const handleAddChapter = () => {
+    const id = `ch-${Date.now()}`;
+    const nextNum = activeBook.chapters.length + 1;
+    const newChapter: Chapter = {
+      id,
+      title: `Chapter ${nextNum}`,
+      status: 'Draft',
+      summary: '',
+      content: '',
+      alternates: [],
+      updatedAt: new Date().toISOString(),
+    };
+    updateActiveBook((book) => ({
+      ...book,
+      activeChapterId: id,
+      chapters: [...book.chapters, newChapter],
+    }));
+    setActiveView('write');
+  };
+
+  const handleDeleteChapter = (chapterId: string) => {
+    updateActiveBook((book) => {
+      if (book.chapters.length <= 1) return book;
+      const remaining = book.chapters.filter((c) => c.id !== chapterId);
+      return {
+        ...book,
+        chapters: remaining,
+        activeChapterId:
+          book.activeChapterId === chapterId
+            ? remaining[0].id
+            : book.activeChapterId,
+      };
+    });
+  };
+
+  const handleMoveChapter = (chapterId: string, direction: 'up' | 'down') => {
+    updateActiveBook((book) => {
+      const idx = book.chapters.findIndex((c) => c.id === chapterId);
+      if (idx === -1) return book;
+      const target = direction === 'up' ? idx - 1 : idx + 1;
+      if (target < 0 || target >= book.chapters.length) return book;
+      const next = [...book.chapters];
+      [next[idx], next[target]] = [next[target], next[idx]];
+      return { ...book, chapters: next };
+    });
+  };
+
+  const handleInsertAtCursor = (text: string) => {
+    const el = textareaRef.current;
+    if (activeView === 'write' && el) {
+      const start = el.selectionStart;
+      const end = el.selectionEnd;
+      const nextContent =
+        activeChapter.content.slice(0, start) +
+        text +
+        activeChapter.content.slice(end);
+      handleUpdateChapter({ content: nextContent });
+      requestAnimationFrame(() => {
+        el.focus();
+        const pos = start + text.length;
+        el.setSelectionRange(pos, pos);
+      });
+    } else {
+      handleAppendToChapter(text);
+    }
+  };
+
+  const handleAppendToChapter = (text: string) => {
+    const sep = activeChapter.content.trim().length > 0 ? '\n\n' : '';
+    handleUpdateChapter({ content: `${activeChapter.content}${sep}${text}` });
+  };
+
+  const handleSaveAlternateDraft = (params: {
+    label: string;
+    angle: string;
+    content: string;
+    provider: AIProviderId;
+    model: string;
+  }) => {
+    handleUpdateChapter({
+      alternates: [
+        {
+          id: `alt-${Date.now()}`,
+          label: params.label,
+          angle: params.angle,
+          content: params.content,
+          createdAt: new Date().toISOString(),
+          provider: params.provider,
+          model: params.model,
+        },
+        ...activeChapter.alternates,
+      ],
+    });
+  };
+
+  const handleReplaceChapterWithDraft = (params: {
+    label: string;
+    angle: string;
+    content: string;
+    provider: AIProviderId;
+    model: string;
+  }) => {
+    const previousBackup = activeChapter.content.trim()
+      ? [
+          {
+            id: `alt-${Date.now()}`,
+            label: params.label,
+            angle: params.angle,
+            content: activeChapter.content,
+            createdAt: new Date().toISOString(),
+            provider: params.provider,
+            model: params.model,
+          },
+        ]
+      : [];
+    handleUpdateChapter({
+      content: params.content,
+      alternates: [...previousBackup, ...activeChapter.alternates],
+    });
+  };
+
+  const handleRestoreAlternate = (altId: string) => {
+    const target = activeChapter.alternates.find((a) => a.id === altId);
+    if (!target) return;
+    const swapped = activeChapter.alternates.map((a) =>
+      a.id === altId
+        ? {
+            ...a,
+            label: `Swapped Draft (${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })})`,
+            content: activeChapter.content,
+          }
+        : a
+    );
+    handleUpdateChapter({
+      content: target.content,
+      alternates: swapped,
+    });
+  };
+
+  const handleDeleteAlternate = (altId: string) => {
+    handleUpdateChapter({
+      alternates: activeChapter.alternates.filter((a) => a.id !== altId),
+    });
+  };
+
+  // Character Bible actions
+  const handleAddCharacter = (): string => {
+    const id = `char-${Date.now()}`;
+    const profile: CharacterProfile = {
+      id,
+      name: 'New Character',
+      role: 'Supporting',
+      archetype: '',
+      appearanceAndVoice: '',
+      motivation: '',
+      flawOrWound: '',
+      relationships: '',
+      arc: {
+        startingState: '',
+        midpointShift: '',
+        resolution: '',
+      },
+      includeInContext: true,
+    };
+    updateActiveBook((book) => ({
+      ...book,
+      characters: [...book.characters, profile],
+    }));
+    return id;
+  };
+
+  const handleUpdateCharacter = (
+    id: string,
+    patch: Partial<CharacterProfile>
+  ) => {
+    updateActiveBook((book) => ({
+      ...book,
+      characters: book.characters.map((c) =>
+        c.id === id ? { ...c, ...patch } : c
+      ),
+    }));
+  };
+
+  const handleDeleteCharacter = (id: string) => {
+    updateActiveBook((book) => ({
+      ...book,
+      characters: book.characters.filter((c) => c.id !== id),
+      outline: book.outline.map((b) => ({
+        ...b,
+        characterIds: b.characterIds.filter((cid) => cid !== id),
+      })),
+    }));
+  };
+
+  const handleImportCharacter = (
+    profile: CharacterProfile,
+    sharedSourceId?: string
+  ): string => {
+    const id = `char-${Date.now()}`;
+    const imported: CharacterProfile = {
+      ...profile,
+      id,
+      sharedSourceId: sharedSourceId || profile.sharedSourceId,
+      arc: { ...profile.arc },
+    };
+    updateActiveBook((book) => ({
+      ...book,
+      characters: [...book.characters, imported],
+    }));
+    return id;
+  };
+
+  const handleShareCharacterToSeries = (character: CharacterProfile) => {
+    if (!activeSeries) return;
+    const sharedId = character.sharedSourceId || `shared-${Date.now()}`;
+    const sharedEntry: CharacterProfile = {
+      ...character,
+      id: sharedId,
+      sharedSourceId: undefined,
+      arc: { ...character.arc },
+    };
+
+    setWorkspace((prev) => ({
+      ...prev,
+      series: (prev.series || []).map((s) => {
+        if (s.id !== activeSeries.id) return s;
+        const exists = s.sharedCharacters.some((sc) => sc.id === sharedId);
+        return {
+          ...s,
+          updatedAt: new Date().toISOString(),
+          sharedCharacters: exists
+            ? s.sharedCharacters.map((sc) =>
+                sc.id === sharedId ? sharedEntry : sc
+              )
+            : [...s.sharedCharacters, sharedEntry],
+        };
+      }),
+      books: prev.books.map((b) =>
+        b.id === activeBook.id
+          ? {
+              ...b,
+              characters: b.characters.map((c) =>
+                c.id === character.id ? { ...c, sharedSourceId: sharedId } : c
+              ),
+            }
+          : b
+      ),
+    }));
+  };
+
+  // Outline actions
+  const handleAddBeat = (act: OutlineBeat['act']) => {
+    const beat: OutlineBeat = {
+      id: `beat-${Date.now()}`,
+      act,
+      title: 'New Story Beat',
+      summary: '',
+      characterIds: [],
+      tension: 'Rising',
+    };
+    updateActiveBook((book) => ({
+      ...book,
+      outline: [...book.outline, beat],
+    }));
+  };
+
+  const handleUpdateBeat = (id: string, patch: Partial<OutlineBeat>) => {
+    updateActiveBook((book) => ({
+      ...book,
+      outline: book.outline.map((b) => (b.id === id ? { ...b, ...patch } : b)),
+    }));
+  };
+
+  const handleDeleteBeat = (id: string) => {
+    updateActiveBook((book) => ({
+      ...book,
+      outline: book.outline.filter((b) => b.id !== id),
+    }));
+  };
+
+  const handleMoveBeat = (id: string, direction: 'up' | 'down') => {
+    updateActiveBook((book) => {
+      const idx = book.outline.findIndex((b) => b.id === id);
+      if (idx === -1) return book;
+      const target = direction === 'up' ? idx - 1 : idx + 1;
+      if (target < 0 || target >= book.outline.length) return book;
+      const next = [...book.outline];
+      [next[idx], next[target]] = [next[target], next[idx]];
+      return { ...book, outline: next };
+    });
+  };
+
+  const handleAddTwistToOutline = (twist: PlotTwistSuggestion) => {
+    const beat: OutlineBeat = {
+      id: `beat-${Date.now()}`,
+      act: twist.suggestedAct,
+      title: twist.title,
+      summary: `${twist.twistSummary} (Foreshadowing: ${twist.foreshadowingClue})`,
+      characterIds: [],
+      tension: twist.suggestedAct === 'Act III' ? 'Climax' : 'High',
+    };
+    updateActiveBook((book) => ({
+      ...book,
+      outline: [...book.outline, beat],
+    }));
+  };
+
+  // System prompt actions
+  const handleAddPrompt = (): string => {
+    const id = `prompt-${Date.now()}`;
+    const preset: SystemPromptPreset = {
+      id,
+      name: 'Custom Writing Voice',
+      category: 'Custom',
+      description: 'Tailored instructions for tone, pacing, and narrative style.',
+      content:
+        'You are a creative writing collaborator. Follow the established tone, honor all Character Bibles, and prioritize vivid subtext.',
+    };
+    setWorkspace((prev) => ({
+      ...prev,
+      systemPrompts: [...prev.systemPrompts, preset],
+    }));
+    return id;
+  };
+
+  const handleDuplicatePrompt = (prompt: SystemPromptPreset): string => {
+    const id = `prompt-${Date.now()}`;
+    setWorkspace((prev) => ({
+      ...prev,
+      systemPrompts: [
+        ...prev.systemPrompts,
+        { ...prompt, id, name: `${prompt.name} (Copy)` },
+      ],
+    }));
+    return id;
+  };
+
+  const handleUpdatePrompt = (
+    id: string,
+    patch: Partial<SystemPromptPreset>
+  ) => {
+    setWorkspace((prev) => ({
+      ...prev,
+      systemPrompts: prev.systemPrompts.map((p) =>
+        p.id === id ? { ...p, ...patch } : p
+      ),
+    }));
+  };
+
+  const handleDeletePrompt = (id: string) => {
+    setWorkspace((prev) => {
+      if (prev.systemPrompts.length <= 1) return prev;
+      const remaining = prev.systemPrompts.filter((p) => p.id !== id);
+      return {
+        ...prev,
+        systemPrompts: remaining,
+        books: prev.books.map((b) =>
+          b.activePromptId === id
+            ? { ...b, activePromptId: remaining[0].id }
+            : b
+        ),
+      };
+    });
+  };
+
+  const configuredProvidersCount = providers.filter((p) => p.configured).length;
+
+  const topNavItems: Array<{ id: StudioView; label: string }> = [
+    { id: 'write', label: 'Manuscript' },
+    { id: 'characters', label: 'Characters' },
+    { id: 'outline', label: 'Outline' },
+    { id: 'prompts', label: 'Prompts' },
+    { id: 'export', label: 'Export' },
+  ];
+
+  // Cover-View Project Selection Screen
+  if (screen === 'library') {
+    return (
+      <LibraryView
+        currentUser={currentUser}
+        books={workspace.books}
+        seriesList={seriesList}
+        darkMode={darkMode}
+        initialSeriesHubId={pendingSeriesHubId}
+        onClearInitialSeriesHub={() => setPendingSeriesHubId(null)}
+        onToggleTheme={() => setDarkMode((d) => !d)}
+        onOpenSettings={() => {
+          setScreen('studio');
+          setActiveView('settings');
+        }}
+        onOpenBook={(bookId) => {
+          setWorkspace((prev) => ({ ...prev, activeBookId: bookId }));
+          setScreen('studio');
+          setActiveView('write');
+        }}
+        onCreateBook={handleCreateBook}
+        onDeleteBook={handleDeleteBook}
+        onAssignBookToSeries={handleAssignBookToSeries}
+        onReorderSeriesBook={handleReorderSeriesBook}
+        onCreateSeries={handleCreateSeries}
+        onUpdateSeries={handleUpdateSeries}
+        onDeleteSeries={handleDeleteSeries}
+        onCopySharedCharacterToBook={handleCopySharedCharacterToBook}
+        onSyncSharedCharacterToLinkedBooks={
+          handleSyncSharedCharacterToLinkedBooks
+        }
+      />
+    );
+  }
+
+  return (
+    <div className="h-screen w-screen overflow-hidden flex flex-col bg-[#FAFAFA] dark:bg-[#0E0E10] text-zinc-900 dark:text-zinc-100">
+      {/* Strict 3-Zone Top Bar */}
+      <header className="h-14 shrink-0 px-5 border-b border-zinc-200/80 dark:border-zinc-800/80 bg-white dark:bg-[#121215] flex items-center justify-between gap-8">
+        <div className="flex items-center gap-3 shrink-0">
+          {!focusMode && (
+            <button
+              type="button"
+              onClick={() => setSidebarOpen((v) => !v)}
+              title={sidebarOpen ? 'Hide sidebar' : 'Show sidebar'}
+              className="p-1.5 rounded-lg text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors"
+            >
+              <PanelLeft className="w-4 h-4" />
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              setFocusMode(false);
+              setPendingSeriesHubId(null);
+              setScreen('library');
+            }}
+            title="Return to Projects Cover View"
+            className="focus:outline-none hover:opacity-80 transition-opacity"
+          >
+            <FolioLogoMark />
+          </button>
+        </div>
+
+        <nav className="hidden md:flex items-center gap-7 text-sm">
+          {topNavItems.map((item) => {
+            const isActive = activeView === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => {
+                  setActiveView(item.id);
+                  if (focusMode && item.id !== 'write') {
+                    setFocusMode(false);
+                  }
+                }}
+                className={`py-1 transition-colors whitespace-nowrap shrink-0 border-b-2 ${
+                  isActive
+                    ? 'border-blue-600 dark:border-blue-400 text-zinc-900 dark:text-zinc-100 font-medium'
+                    : 'border-transparent text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200'
+                }`}
+              >
+                {item.label}
+              </button>
+            );
+          })}
+        </nav>
+
+        <div className="flex items-center shrink-0">
+          <button
+            type="button"
+            onClick={() => {
+              if (focusMode) setFocusMode(false);
+              setAiOpen((v) => !v);
+            }}
+            className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+              aiOpen && !focusMode
+                ? 'bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900'
+                : 'bg-blue-600 text-white hover:bg-blue-700'
+            }`}
+          >
+            <PanelRight className="w-3.5 h-3.5" />
+            <span>{aiOpen && !focusMode ? 'Hide AI' : 'AI Studio'}</span>
+          </button>
+        </div>
+      </header>
+
+      {/* Main Workspace Body */}
+      <div className="flex-1 min-h-0 flex overflow-hidden">
+        {sidebarOpen && !focusMode && (
+          <Sidebar
+            currentUser={currentUser}
+            books={workspace.books}
+            activeBook={activeBook}
+            activeSeries={activeSeries}
+            activeView={activeView}
+            darkMode={darkMode}
+            configuredProvidersCount={configuredProvidersCount}
+            onOpenLibrary={() => {
+              setPendingSeriesHubId(null);
+              setScreen('library');
+            }}
+            onOpenSeriesHub={(seriesId) => {
+              setPendingSeriesHubId(seriesId);
+              setScreen('library');
+            }}
+            onSelectBook={(bookId) =>
+              setWorkspace((prev) => ({ ...prev, activeBookId: bookId }))
+            }
+            onCreateBook={handleCreateBook}
+            onSelectView={(view) => setActiveView(view)}
+            onSelectChapter={(chapterId) =>
+              updateActiveBook((book) => ({
+                ...book,
+                activeChapterId: chapterId,
+              }))
+            }
+            onAddChapter={handleAddChapter}
+            onDeleteChapter={handleDeleteChapter}
+            onMoveChapter={handleMoveChapter}
+            onToggleTheme={() => setDarkMode((d) => !d)}
+            onOpenConnections={() => setActiveView('settings')}
+          />
+        )}
+
+        <main className="flex-1 min-w-0 h-full flex overflow-hidden">
+          {activeView === 'write' && (
+            <MarkdownEditor
+              chapter={activeChapter}
+              chapterIndex={activeChapterIndex}
+              focusMode={focusMode}
+              onToggleFocusMode={() => setFocusMode((f) => !f)}
+              onUpdateChapter={handleUpdateChapter}
+              onRestoreAlternate={handleRestoreAlternate}
+              onDeleteAlternate={handleDeleteAlternate}
+              textareaRef={textareaRef}
+            />
+          )}
+
+          {activeView === 'characters' && (
+            <CharacterBibleView
+              characters={activeBook.characters}
+              activeBookSeries={activeSeries}
+              allBooks={workspace.books}
+              activeBookId={activeBook.id}
+              onAddCharacter={handleAddCharacter}
+              onImportCharacter={handleImportCharacter}
+              onShareCharacterToSeries={handleShareCharacterToSeries}
+              onUpdateCharacter={handleUpdateCharacter}
+              onDeleteCharacter={handleDeleteCharacter}
+              onGenerateTwistForCharacter={(characterName) => {
+                setAiOpen(true);
+                setDraftPromptSeed({
+                  text: `Center the plot twists around ${characterName}'s core flaw and character arc.`,
+                  targetTab: 'twists',
+                  nonce: Date.now(),
+                });
+              }}
+            />
+          )}
+
+          {activeView === 'outline' && (
+            <OutlineView
+              outline={activeBook.outline}
+              chapters={activeBook.chapters}
+              characters={activeBook.characters}
+              onAddBeat={handleAddBeat}
+              onUpdateBeat={handleUpdateBeat}
+              onDeleteBeat={handleDeleteBeat}
+              onMoveBeat={handleMoveBeat}
+              onDraftBeatWithAI={(beat) => {
+                if (beat.chapterId) {
+                  updateActiveBook((book) => ({
+                    ...book,
+                    activeChapterId: beat.chapterId!,
+                  }));
+                }
+                setActiveView('write');
+                setAiOpen(true);
+                setDraftPromptSeed({
+                  text: `Draft a vivid scene in Markdown for the outline beat "${beat.title}" (${beat.act}, Tension: ${beat.tension}): ${beat.summary}`,
+                  targetTab: 'chat',
+                  nonce: Date.now(),
+                });
+              }}
+              onOpenPlotTwists={() => {
+                setAiOpen(true);
+                setAiTab('twists');
+              }}
+            />
+          )}
+
+          {activeView === 'prompts' && (
+            <PromptLibraryView
+              prompts={workspace.systemPrompts}
+              activePromptId={activeBook.activePromptId}
+              activeBook={activeBook}
+              seriesContext={seriesContext}
+              onSelectActivePrompt={(promptId) =>
+                updateActiveBook((book) => ({
+                  ...book,
+                  activePromptId: promptId,
+                }))
+              }
+              onAddPrompt={handleAddPrompt}
+              onDuplicatePrompt={handleDuplicatePrompt}
+              onUpdatePrompt={handleUpdatePrompt}
+              onDeletePrompt={handleDeletePrompt}
+            />
+          )}
+
+          {activeView === 'export' && (
+            <ExportStudioView
+              authToken={authToken}
+              book={activeBook}
+              onUpdateMetadata={(patch: Partial<BookMetadata>) =>
+                updateActiveBook((book) => ({
+                  ...book,
+                  metadata: { ...book.metadata, ...patch },
+                }))
+              }
+              onJumpToChapter={(chapterId) => {
+                updateActiveBook((book) => ({
+                  ...book,
+                  activeChapterId: chapterId,
+                }));
+                setActiveView('write');
+              }}
+            />
+          )}
+
+          {activeView === 'settings' && (
+            <SettingsView
+              currentUser={currentUser}
+              authToken={authToken}
+              providers={providers}
+              onProvidersChanged={() => fetchProviders(false)}
+              onSignOut={handleSignOut}
+            />
+          )}
+        </main>
+
+        {aiOpen && !focusMode && (
+          <AICowriterPanel
+            authToken={authToken}
+            book={activeBook}
+            seriesContext={seriesContext}
+            activeChapter={activeChapter}
+            prompts={workspace.systemPrompts}
+            providers={providers}
+            selectedProvider={selectedProvider}
+            selectedModel={selectedModel}
+            activeTab={aiTab}
+            draftPromptSeed={draftPromptSeed}
+            onChangeTab={setAiTab}
+            onSelectProvider={handleSelectProvider}
+            onSelectModel={setSelectedModel}
+            onSelectPromptPreset={(promptId) =>
+              updateActiveBook((book) => ({
+                ...book,
+                activePromptId: promptId,
+              }))
+            }
+            onUpdateChatHistory={(messages: ChatMessage[]) =>
+              updateActiveBook((book) => ({
+                ...book,
+                chatHistory: messages,
+              }))
+            }
+            onInsertAtCursor={handleInsertAtCursor}
+            onAppendToChapter={handleAppendToChapter}
+            onSaveAlternateDraft={handleSaveAlternateDraft}
+            onReplaceChapterWithDraft={handleReplaceChapterWithDraft}
+            onUpdateSavedTwists={(twists) =>
+              updateActiveBook((book) => ({
+                ...book,
+                savedTwists: twists,
+              }))
+            }
+            onAddTwistToOutline={handleAddTwistToOutline}
+            onOpenConnections={() => setActiveView('settings')}
+            onClose={() => setAiOpen(false)}
+          />
+        )}
+      </div>
+    </div>
+  );
+}
