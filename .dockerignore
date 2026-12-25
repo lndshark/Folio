@@ -4,4 +4,6 @@ data
 .env
 .git
 .gitignore
+package-lock.json
+bun.lock
 *.log

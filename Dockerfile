@@ -1,16 +1,18 @@
-FROM node:22-slim AS builder
+FROM node:22.14-bookworm-slim AS builder
 
 WORKDIR /app
-COPY package*.json ./
-RUN npm install --legacy-peer-deps --no-audit --no-fund
+ENV NODE_OPTIONS="--max-old-space-size=2048"
+
+COPY package.json ./
+RUN npm install --include=optional --legacy-peer-deps --no-audit --no-fund
 COPY . .
 RUN npm run build
 
-FROM node:22-slim AS runner
+FROM node:22.14-bookworm-slim AS runner
 
 WORKDIR /app
-COPY package*.json ./
-RUN npm install --omit=dev --legacy-peer-deps --no-audit --no-fund \
+COPY package.json ./
+RUN npm install --omit=dev --include=optional --legacy-peer-deps --no-audit --no-fund \
   && npm install -g --no-audit --no-fund tsx
 
 ENV NODE_ENV=production
