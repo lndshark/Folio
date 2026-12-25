@@ -192,6 +192,7 @@ export interface ExportOptions {
 
 export type LocalLlmPresetId =
   | 'env'
+  | 'custom'
   | 'ollama-local'
   | 'ollama-docker'
   | 'lmstudio-local'
@@ -221,6 +222,7 @@ export interface SettingsSnapshot {
   vaultEncryptionMode: 'env' | 'local-key';
   runtime: {
     localLlmPreset: LocalLlmPresetId;
+    localLlmCustomUrl: string;
     localLlmModel: string;
     effectiveLocalLlmUrl: string;
     presets: Array<{

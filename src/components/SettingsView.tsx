@@ -63,6 +63,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [busyKey, setBusyKey] = useState<string | null>(null);
 
   const [localPreset, setLocalPreset] = useState<LocalLlmPresetId>('env');
+  const [localEndpointUrl, setLocalEndpointUrl] = useState('');
   const [localModel, setLocalModel] = useState('llama3.2');
   const [savingRuntime, setSavingRuntime] = useState(false);
 
@@ -128,6 +129,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       setSnapshot(data);
       setLocalPreset(data.runtime.localLlmPreset);
       setLocalModel(data.runtime.localLlmModel);
+      setLocalEndpointUrl(
+        data.runtime.localLlmPreset === 'custom'
+          ? data.runtime.localLlmCustomUrl
+          : data.runtime.effectiveLocalLlmUrl === 'Not configured'
+            ? ''
+            : data.runtime.effectiveLocalLlmUrl
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to load settings.');
     } finally {
@@ -229,6 +237,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         headers: authHeaders(true),
         body: JSON.stringify({
           localLlmPreset: localPreset,
+          localLlmCustomUrl:
+            localPreset === 'custom' ? localEndpointUrl.trim() : undefined,
           localLlmModel: localModel.trim(),
         }),
       });
@@ -237,6 +247,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         throw new Error(data.error || 'Failed to update runtime settings.');
       }
       setSnapshot(data);
+      setLocalPreset(data.runtime.localLlmPreset);
+      setLocalEndpointUrl(
+        data.runtime.localLlmPreset === 'custom'
+          ? data.runtime.localLlmCustomUrl
+          : data.runtime.effectiveLocalLlmUrl === 'Not configured'
+            ? ''
+            : data.runtime.effectiveLocalLlmUrl
+      );
       await onProvidersChanged();
       showTempNotice('Local LLM settings saved and connection tested.');
     } catch (err) {
@@ -763,56 +781,94 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       onSubmit={handleSaveRuntime}
                       className="p-5 rounded-xl bg-white dark:bg-[#141417] border border-zinc-200/80 dark:border-zinc-800/80 space-y-5"
                     >
-                      <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-                        <div className="space-y-1.5">
-                          <label className="text-xs font-medium text-zinc-600 dark:text-zinc-400">
-                            Local Endpoint Preset (
-                            <code className="font-mono">LOCAL_LLM_BASE_URL</code>
-                            )
-                          </label>
-                          <select
-                            value={localPreset}
-                            onChange={(e) =>
-                              setLocalPreset(e.target.value as LocalLlmPresetId)
-                            }
-                            className="w-full px-3.5 py-2 text-sm rounded-lg bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-blue-600/25"
-                          >
-                            {snapshot.runtime.presets.map((preset) => (
-                              <option key={preset.id} value={preset.id}>
-                                {preset.label}
-                              </option>
-                            ))}
-                          </select>
-                          <p className="text-[11px] font-mono text-zinc-400 dark:text-zinc-500 truncate">
-                            Active URL: {snapshot.runtime.effectiveLocalLlmUrl}
-                          </p>
+                      <div className="space-y-5">
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+                          <div className="space-y-1.5">
+                            <label className="text-xs font-medium text-zinc-600 dark:text-zinc-400">
+                              Endpoint Preset
+                            </label>
+                            <select
+                              value={localPreset}
+                              onChange={(e) => {
+                                const next = e.target.value as LocalLlmPresetId;
+                                setLocalPreset(next);
+                                const matched = snapshot.runtime.presets.find(
+                                  (p) => p.id === next
+                                );
+                                if (next !== 'custom') {
+                                  setLocalEndpointUrl(matched?.url || '');
+                                } else if (
+                                  !localEndpointUrl &&
+                                  snapshot.runtime.localLlmCustomUrl
+                                ) {
+                                  setLocalEndpointUrl(
+                                    snapshot.runtime.localLlmCustomUrl
+                                  );
+                                }
+                              }}
+                              className="w-full px-3.5 py-2 text-sm rounded-lg bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-blue-600/25"
+                            >
+                              {snapshot.runtime.presets.map((preset) => (
+                                <option key={preset.id} value={preset.id}>
+                                  {preset.label}
+                                </option>
+                              ))}
+                            </select>
+                            <p className="text-[11px] text-zinc-400 dark:text-zinc-500">
+                              Pick a quick preset or type any custom URL below.
+                            </p>
+                          </div>
+
+                          <div className="space-y-1.5">
+                            <label className="text-xs font-medium text-zinc-600 dark:text-zinc-400">
+                              Default Model (
+                              <code className="font-mono">LOCAL_LLM_MODEL</code>)
+                            </label>
+                            <input
+                              type="text"
+                              value={localModel}
+                              onChange={(e) => setLocalModel(e.target.value)}
+                              placeholder="llama3.2, dolphin-mistral, qwen2.5..."
+                              className="w-full px-3.5 py-2 text-sm font-mono rounded-lg bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-blue-600/25"
+                            />
+                            <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                              Status:{' '}
+                              <span
+                                className={
+                                  localProvider?.configured
+                                    ? 'text-emerald-700 dark:text-emerald-400 font-medium'
+                                    : 'text-zinc-500'
+                                }
+                              >
+                                {localProvider?.configured
+                                  ? `Reachable (${localProvider.models.length} model${localProvider.models.length === 1 ? '' : 's'} detected)`
+                                  : 'Offline or not running on selected endpoint'}
+                              </span>
+                            </p>
+                          </div>
                         </div>
 
                         <div className="space-y-1.5">
                           <label className="text-xs font-medium text-zinc-600 dark:text-zinc-400">
-                            Default Model (
-                            <code className="font-mono">LOCAL_LLM_MODEL</code>)
+                            API Endpoint URL (
+                            <code className="font-mono">LOCAL_LLM_BASE_URL</code>
+                            )
                           </label>
                           <input
                             type="text"
-                            value={localModel}
-                            onChange={(e) => setLocalModel(e.target.value)}
-                            placeholder="llama3.2, dolphin-mistral, qwen2.5..."
+                            spellCheck={false}
+                            value={localEndpointUrl}
+                            onChange={(e) => {
+                              setLocalEndpointUrl(e.target.value);
+                              if (localPreset !== 'custom') {
+                                setLocalPreset('custom');
+                              }
+                            }}
+                            placeholder="http://192.168.1.50:11434/v1 or http://host.docker.internal:11434/v1"
                             className="w-full px-3.5 py-2 text-sm font-mono rounded-lg bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-blue-600/25"
                           />
-                          <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
-                            Status:{' '}
-                            <span
-                              className={
-                                localProvider?.configured
-                                  ? 'text-emerald-700 dark:text-emerald-400 font-medium'
-                                  : 'text-zinc-500'
-                              }
-                            >
-                              {localProvider?.configured
-                                ? `Reachable (${localProvider.models.length} model${localProvider.models.length === 1 ? '' : 's'} detected)`
-                                : 'Offline or not running on selected endpoint'}
-                            </span>
+                          <p className="text-[11px] font-mono text-zinc-400 dark:text-zinc-500 truncate">
+                            Active URL: {snapshot.runtime.effectiveLocalLlmUrl}
                           </p>
                         </div>
                       </div>

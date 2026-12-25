@@ -22,6 +22,11 @@ export const LOCAL_LLM_PRESETS: Record<
     url: null,
     description: 'Uses LOCAL_LLM_BASE_URL from your server or Docker .env.',
   },
+  custom: {
+    label: 'Custom Endpoint URL',
+    url: null,
+    description: 'Manually specified OpenAI-compatible API base URL.',
+  },
   'ollama-local': {
     label: 'Ollama (Localhost)',
     url: 'http://localhost:11434/v1',
@@ -93,6 +98,7 @@ const ENV_KEY_PATTERN = /^[A-Z][A-Z0-9_]{1,48}$/;
 
 interface PersistedNonSecretSettings {
   localLlmPreset: LocalLlmPresetId;
+  localLlmCustomUrl: string;
   localLlmModel: string;
   customPlainVars: Array<{
     key: string;
@@ -227,6 +233,7 @@ function writeEncryptedVault(payload: EncryptedVaultPayload): void {
 function defaultPersisted(): PersistedNonSecretSettings {
   return {
     localLlmPreset: 'env',
+    localLlmCustomUrl: '',
     localLlmModel: process.env.LOCAL_LLM_MODEL?.trim() || 'llama3.2',
     customPlainVars: [],
   };
@@ -244,6 +251,10 @@ function readPersistedSettings(): PersistedNonSecretSettings {
       parsed.localLlmPreset && parsed.localLlmPreset in LOCAL_LLM_PRESETS
         ? parsed.localLlmPreset
         : 'env';
+    const customUrl =
+      typeof parsed.localLlmCustomUrl === 'string'
+        ? parsed.localLlmCustomUrl.trim()
+        : '';
     const model =
       typeof parsed.localLlmModel === 'string' && parsed.localLlmModel.trim()
         ? parsed.localLlmModel.trim()
@@ -258,7 +269,12 @@ function readPersistedSettings(): PersistedNonSecretSettings {
             !SECRET_NAME_PATTERN.test(v.key)
         )
       : [];
-    return { localLlmPreset: preset, localLlmModel: model, customPlainVars };
+    return {
+      localLlmPreset: preset,
+      localLlmCustomUrl: customUrl,
+      localLlmModel: model,
+      customPlainVars,
+    };
   } catch {
     return defaultPersisted();
   }
@@ -286,20 +302,64 @@ export function getEffectiveSecret(key: ManagedSecretKey): string | undefined {
   return fromEnv || undefined;
 }
 
+const BLOCKED_METADATA_HOSTS = new Set([
+  '169.254.169.254',
+  '169.254.170.2',
+  'metadata.google.internal',
+  'metadata.goog',
+  'fd00:ec2::254',
+  '[fd00:ec2::254]',
+]);
+
+export function validateAndNormalizeLocalLlmUrl(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    throw new Error('Custom Local LLM endpoint URL cannot be empty.');
+  }
+  if (trimmed.length > 300) {
+    throw new Error('Endpoint URL is too long (max 300 characters).');
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new Error(
+      'Enter a valid http:// or https:// endpoint URL (e.g. http://localhost:11434/v1).'
+    );
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error('Local LLM endpoint must use http:// or https://.');
+  }
+  if (parsed.username || parsed.password) {
+    throw new Error(
+      'Do not embed credentials in the URL. Store tokens in the encrypted LOCAL_LLM_API_KEY field instead.'
+    );
+  }
+  const host = parsed.hostname.toLowerCase();
+  if (
+    !host ||
+    BLOCKED_METADATA_HOSTS.has(host) ||
+    host.startsWith('169.254.')
+  ) {
+    throw new Error('This endpoint host is not permitted.');
+  }
+  parsed.search = '';
+  parsed.hash = '';
+  return parsed.toString().replace(/\/+$/, '');
+}
+
 export function getEffectiveLocalLlmBaseUrl(): string | null {
   const persisted = readPersistedSettings();
   const presetInfo = LOCAL_LLM_PRESETS[persisted.localLlmPreset];
   const candidate =
     persisted.localLlmPreset === 'env'
       ? process.env.LOCAL_LLM_BASE_URL?.trim() || ''
-      : presetInfo?.url || '';
+      : persisted.localLlmPreset === 'custom'
+        ? persisted.localLlmCustomUrl || ''
+        : presetInfo?.url || '';
   if (!candidate) return null;
   try {
-    const parsed = new URL(candidate);
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-      return null;
-    }
-    return parsed.toString().replace(/\/+$/, '');
+    return validateAndNormalizeLocalLlmUrl(candidate);
   } catch {
     return null;
   }
@@ -348,6 +408,7 @@ export function clearManagedSecret(key: string): void {
 
 export function updateRuntimeConfig(patch: {
   localLlmPreset?: LocalLlmPresetId;
+  localLlmCustomUrl?: string;
   localLlmModel?: string;
 }): void {
   const current = readPersistedSettings();
@@ -355,6 +416,20 @@ export function updateRuntimeConfig(patch: {
     patch.localLlmPreset && patch.localLlmPreset in LOCAL_LLM_PRESETS
       ? patch.localLlmPreset
       : current.localLlmPreset;
+
+  let nextCustomUrl = current.localLlmCustomUrl;
+  if (typeof patch.localLlmCustomUrl === 'string') {
+    const rawUrl = patch.localLlmCustomUrl.trim();
+    if (nextPreset === 'custom') {
+      nextCustomUrl = validateAndNormalizeLocalLlmUrl(rawUrl);
+    } else if (rawUrl) {
+      nextCustomUrl = validateAndNormalizeLocalLlmUrl(rawUrl);
+    } else {
+      nextCustomUrl = '';
+    }
+  } else if (nextPreset === 'custom') {
+    nextCustomUrl = validateAndNormalizeLocalLlmUrl(current.localLlmCustomUrl);
+  }
 
   const nextModel =
     typeof patch.localLlmModel === 'string' && patch.localLlmModel.trim()
@@ -364,6 +439,7 @@ export function updateRuntimeConfig(patch: {
   writePersistedSettings({
     ...current,
     localLlmPreset: nextPreset,
+    localLlmCustomUrl: nextCustomUrl,
     localLlmModel: nextModel,
   });
 }
@@ -545,6 +621,7 @@ export function getPublicSettingsSnapshot(): SettingsSnapshot {
     vaultEncryptionMode: keyMeta.mode,
     runtime: {
       localLlmPreset: persisted.localLlmPreset,
+      localLlmCustomUrl: persisted.localLlmCustomUrl,
       localLlmModel: persisted.localLlmModel,
       effectiveLocalLlmUrl:
         getEffectiveLocalLlmBaseUrl() || 'Not configured',
@@ -552,7 +629,12 @@ export function getPublicSettingsSnapshot(): SettingsSnapshot {
         (id) => ({
           id,
           label: LOCAL_LLM_PRESETS[id].label,
-          url: LOCAL_LLM_PRESETS[id].url || process.env.LOCAL_LLM_BASE_URL || '',
+          url:
+            id === 'custom'
+              ? persisted.localLlmCustomUrl
+              : LOCAL_LLM_PRESETS[id].url ||
+                process.env.LOCAL_LLM_BASE_URL ||
+                '',
           description: LOCAL_LLM_PRESETS[id].description,
         })
       ),

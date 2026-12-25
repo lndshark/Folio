@@ -381,10 +381,12 @@ async function startServer() {
     try {
       const body = req.body as {
         localLlmPreset?: LocalLlmPresetId;
+        localLlmCustomUrl?: string;
         localLlmModel?: string;
       };
       updateRuntimeConfig({
         localLlmPreset: body?.localLlmPreset,
+        localLlmCustomUrl: body?.localLlmCustomUrl,
         localLlmModel: body?.localLlmModel,
       });
       res.setHeader('Cache-Control', 'no-store');
