@@ -16,6 +16,7 @@ import type {
   CharacterProfile,
   StorySeries,
 } from '../types/studio';
+import { CharacterVisualGallery } from './CharacterVisualGallery';
 
 interface CharacterBibleViewProps {
   characters: CharacterProfile[];
@@ -192,6 +193,8 @@ export const CharacterBibleView: React.FC<CharacterBibleViewProps> = ({
           ) : (
             filtered.map((char) => {
               const isSelected = activeCharacter?.id === char.id;
+              const initial = (char.name || '?').trim().charAt(0).toUpperCase();
+              const extraCount = char.galleryImages?.length || 0;
               return (
                 <button
                   key={char.id}
@@ -200,24 +203,38 @@ export const CharacterBibleView: React.FC<CharacterBibleViewProps> = ({
                     setSelectedId(char.id);
                     setSavedNotice(null);
                   }}
-                  className={`w-full text-left px-5 py-3.5 transition-colors ${
+                  className={`w-full text-left px-4 py-3 transition-colors flex items-center gap-3 ${
                     isSelected
                       ? 'bg-zinc-100/90 dark:bg-zinc-800/70'
                       : 'hover:bg-zinc-50 dark:hover:bg-zinc-800/35'
                   }`}
                 >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-sm font-medium text-zinc-900 dark:text-zinc-100 truncate">
-                      {char.name || 'Unnamed Character'}
-                    </span>
-                    <span className="text-[11px] text-zinc-400 dark:text-zinc-500 shrink-0">
-                      {char.includeInContext ? 'In context' : 'Muted'}
-                    </span>
-                  </div>
-                  <div className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5 truncate">
-                    {char.role || 'Supporting'}
-                    {char.archetype ? ` · ${char.archetype}` : ''}
-                    {char.sharedSourceId ? ' · Shared' : ''}
+                  {char.portraitUrl ? (
+                    <img
+                      src={char.portraitUrl}
+                      alt={char.name || 'Character'}
+                      className="w-9 h-9 rounded-lg object-cover shrink-0 border border-zinc-200/80 dark:border-zinc-700/80"
+                    />
+                  ) : (
+                    <div className="w-9 h-9 rounded-lg shrink-0 border border-zinc-200/80 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 flex items-center justify-center text-xs font-medium text-zinc-500 dark:text-zinc-400">
+                      {initial}
+                    </div>
+                  )}
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-sm font-medium text-zinc-900 dark:text-zinc-100 truncate">
+                        {char.name || 'Unnamed Character'}
+                      </span>
+                      <span className="text-[11px] text-zinc-400 dark:text-zinc-500 shrink-0">
+                        {char.includeInContext ? 'In context' : 'Muted'}
+                      </span>
+                    </div>
+                    <div className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5 truncate">
+                      {char.role || 'Supporting'}
+                      {char.archetype ? ` · ${char.archetype}` : ''}
+                      {char.sharedSourceId ? ' · Shared' : ''}
+                      {extraCount > 0 ? ` · +${extraCount} img` : ''}
+                    </div>
                   </div>
                 </button>
               );
@@ -387,8 +404,21 @@ export const CharacterBibleView: React.FC<CharacterBibleViewProps> = ({
               </div>
             </div>
 
+            {/* Visual References: Portrait + up to 3 Additional Images */}
+            <CharacterVisualGallery
+              characterName={activeCharacter.name}
+              portraitUrl={activeCharacter.portraitUrl}
+              galleryImages={activeCharacter.galleryImages || []}
+              onUpdatePortrait={(portraitUrl) =>
+                onUpdateCharacter(activeCharacter.id, { portraitUrl })
+              }
+              onUpdateGallery={(galleryImages) =>
+                onUpdateCharacter(activeCharacter.id, { galleryImages })
+              }
+            />
+
             {/* Core Traits Grid */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+            <div className="pt-6 border-t border-zinc-200/80 dark:border-zinc-800/80 grid grid-cols-1 md:grid-cols-2 gap-6">
               <div className="space-y-1.5 md:col-span-2">
                 <label className="text-xs font-medium text-zinc-500 dark:text-zinc-400">
                   Age & Physical Build
@@ -695,13 +725,22 @@ export const CharacterBibleView: React.FC<CharacterBibleViewProps> = ({
                           key={char.id}
                           className="p-3 flex items-center justify-between gap-3"
                         >
-                          <div className="min-w-0">
-                            <div className="text-sm font-medium text-zinc-900 dark:text-zinc-100 truncate">
-                              {char.name}
-                            </div>
-                            <div className="text-xs text-zinc-500 dark:text-zinc-400 truncate">
-                              {char.role || 'Reusable'}
-                              {char.archetype ? ` · ${char.archetype}` : ''}
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            {char.portraitUrl && (
+                              <img
+                                src={char.portraitUrl}
+                                alt={char.name}
+                                className="w-8 h-8 rounded-md object-cover shrink-0 border border-zinc-200/80 dark:border-zinc-700/80"
+                              />
+                            )}
+                            <div className="min-w-0">
+                              <div className="text-sm font-medium text-zinc-900 dark:text-zinc-100 truncate">
+                                {char.name}
+                              </div>
+                              <div className="text-xs text-zinc-500 dark:text-zinc-400 truncate">
+                                {char.role || 'Reusable'}
+                                {char.archetype ? ` · ${char.archetype}` : ''}
+                              </div>
                             </div>
                           </div>
                           <div className="flex items-center gap-1.5 shrink-0">
@@ -750,13 +789,22 @@ export const CharacterBibleView: React.FC<CharacterBibleViewProps> = ({
                             key={char.id}
                             className="p-3 flex items-center justify-between gap-3"
                           >
-                            <div className="min-w-0">
-                              <div className="text-sm font-medium text-zinc-900 dark:text-zinc-100 truncate">
-                                {char.name}
-                              </div>
-                              <div className="text-xs text-zinc-500 dark:text-zinc-400 truncate">
-                                {char.role || 'Recurring'}
-                                {char.archetype ? ` · ${char.archetype}` : ''}
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              {char.portraitUrl && (
+                                <img
+                                  src={char.portraitUrl}
+                                  alt={char.name}
+                                  className="w-8 h-8 rounded-md object-cover shrink-0 border border-zinc-200/80 dark:border-zinc-700/80"
+                                />
+                              )}
+                              <div className="min-w-0">
+                                <div className="text-sm font-medium text-zinc-900 dark:text-zinc-100 truncate">
+                                  {char.name}
+                                </div>
+                                <div className="text-xs text-zinc-500 dark:text-zinc-400 truncate">
+                                  {char.role || 'Recurring'}
+                                  {char.archetype ? ` · ${char.archetype}` : ''}
+                                </div>
                               </div>
                             </div>
                             <button
@@ -796,13 +844,22 @@ export const CharacterBibleView: React.FC<CharacterBibleViewProps> = ({
                             key={char.id}
                             className="p-3 flex items-center justify-between gap-3"
                           >
-                            <div className="min-w-0">
-                              <div className="text-sm font-medium text-zinc-900 dark:text-zinc-100 truncate">
-                                {char.name}
-                              </div>
-                              <div className="text-xs text-zinc-500 dark:text-zinc-400 truncate">
-                                {char.role || 'Supporting'}
-                                {char.archetype ? ` · ${char.archetype}` : ''}
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              {char.portraitUrl && (
+                                <img
+                                  src={char.portraitUrl}
+                                  alt={char.name}
+                                  className="w-8 h-8 rounded-md object-cover shrink-0 border border-zinc-200/80 dark:border-zinc-700/80"
+                                />
+                              )}
+                              <div className="min-w-0">
+                                <div className="text-sm font-medium text-zinc-900 dark:text-zinc-100 truncate">
+                                  {char.name}
+                                </div>
+                                <div className="text-xs text-zinc-500 dark:text-zinc-400 truncate">
+                                  {char.role || 'Supporting'}
+                                  {char.archetype ? ` · ${char.archetype}` : ''}
+                                </div>
                               </div>
                             </div>
                             <button

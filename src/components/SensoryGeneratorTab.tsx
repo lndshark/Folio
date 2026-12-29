@@ -22,6 +22,10 @@ import type {
   SeriesContextPayload,
   WritingStylePreset,
 } from '../types/studio';
+import {
+  stripBookImagesForAI,
+  stripSeriesImagesForAI,
+} from '../utils/manuscript';
 
 type SenseFilter = 'All' | SensoryCategory;
 type IntensityFilter = 'Auto' | SensoryIntensity;
@@ -139,9 +143,9 @@ export const SensoryGeneratorTab: React.FC<SensoryGeneratorTabProps> = ({
         body: JSON.stringify({
           provider: selectedProvider,
           model: selectedModel,
-          book,
+          book: stripBookImagesForAI(book),
           writingStyle,
-          seriesContext,
+          seriesContext: stripSeriesImagesForAI(seriesContext),
           senseFilter,
           intensityFilter,
           focusPrompt: focusCue.trim(),

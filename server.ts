@@ -528,11 +528,26 @@ async function startServer() {
     res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
     res.setHeader('Cache-Control', 'no-cache, no-transform');
     res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
     res.flushHeaders?.();
 
     const sendEvent = (payload: Record<string, unknown>) => {
-      res.write(`data: ${JSON.stringify(payload)}\n\n`);
+      if (!res.writableEnded) {
+        res.write(`data: ${JSON.stringify(payload)}\n\n`);
+      }
     };
+
+    const upstreamAbort = new AbortController();
+    res.on('close', () => {
+      if (!res.writableEnded) {
+        upstreamAbort.abort();
+      }
+    });
+
+    sendEvent({ type: 'status', phase: 'thinking' });
+    const heartbeat = setInterval(() => {
+      sendEvent({ type: 'ping' });
+    }, 8000);
 
     try {
       await streamAIResponse({
@@ -540,21 +555,30 @@ async function startServer() {
         model: String(body.model || ''),
         systemPrompt: fullSystemPrompt,
         messages: sanitizedMessages,
+        signal: upstreamAbort.signal,
+        onThinking: () => {
+          sendEvent({ type: 'status', phase: 'reasoning' });
+        },
         onDelta: (chunk) => {
           sendEvent({ type: 'delta', text: chunk });
         },
       });
       sendEvent({ type: 'done' });
     } catch (err) {
-      sendEvent({
-        type: 'error',
-        error:
-          err instanceof Error
-            ? err.message
-            : 'AI generation failed unexpectedly.',
-      });
+      if ((err as Error)?.name !== 'AbortError') {
+        sendEvent({
+          type: 'error',
+          error:
+            err instanceof Error
+              ? err.message
+              : 'AI generation failed unexpectedly.',
+        });
+      }
     } finally {
-      res.end();
+      clearInterval(heartbeat);
+      if (!res.writableEnded) {
+        res.end();
+      }
     }
   });
 
@@ -734,11 +758,26 @@ async function startServer() {
     res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
     res.setHeader('Cache-Control', 'no-cache, no-transform');
     res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
     res.flushHeaders?.();
 
     const sendEvent = (payload: Record<string, unknown>) => {
-      res.write(`data: ${JSON.stringify(payload)}\n\n`);
+      if (!res.writableEnded) {
+        res.write(`data: ${JSON.stringify(payload)}\n\n`);
+      }
     };
+
+    const upstreamAbort = new AbortController();
+    res.on('close', () => {
+      if (!res.writableEnded) {
+        upstreamAbort.abort();
+      }
+    });
+
+    sendEvent({ type: 'status', phase: 'thinking' });
+    const heartbeat = setInterval(() => {
+      sendEvent({ type: 'ping' });
+    }, 8000);
 
     try {
       await streamAIResponse({
@@ -746,21 +785,30 @@ async function startServer() {
         model: String(body.model || ''),
         systemPrompt: fullSystemPrompt,
         messages,
+        signal: upstreamAbort.signal,
+        onThinking: () => {
+          sendEvent({ type: 'status', phase: 'reasoning' });
+        },
         onDelta: (chunk) => {
           sendEvent({ type: 'delta', text: chunk });
         },
       });
       sendEvent({ type: 'done' });
     } catch (err) {
-      sendEvent({
-        type: 'error',
-        error:
-          err instanceof Error
-            ? err.message
-            : 'Freestyle generation failed unexpectedly.',
-      });
+      if ((err as Error)?.name !== 'AbortError') {
+        sendEvent({
+          type: 'error',
+          error:
+            err instanceof Error
+              ? err.message
+              : 'Freestyle generation failed unexpectedly.',
+        });
+      }
     } finally {
-      res.end();
+      clearInterval(heartbeat);
+      if (!res.writableEnded) {
+        res.end();
+      }
     }
   });
 
@@ -863,9 +911,12 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  const server = app.listen(PORT, '0.0.0.0', () => {
     console.log(`Folio server running on http://0.0.0.0:${PORT}`);
   });
+  server.requestTimeout = 0;
+  server.keepAliveTimeout = 65000;
+  server.headersTimeout = 66000;
 }
 
 startServer().catch((err) => {

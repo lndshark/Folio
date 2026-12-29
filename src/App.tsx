@@ -488,6 +488,7 @@ export default function App() {
             id: `char-${Date.now()}-${idx}`,
             sharedSourceId: sc.id,
             arc: { ...sc.arc },
+            galleryImages: sc.galleryImages?.map((img) => ({ ...img })),
           }))
         : [];
 
@@ -690,6 +691,7 @@ export default function App() {
       id: `char-${Date.now()}`,
       sharedSourceId: sharedChar.id,
       arc: { ...sharedChar.arc },
+      galleryImages: sharedChar.galleryImages?.map((img) => ({ ...img })),
     };
     setWorkspace((prev) => ({
       ...prev,
@@ -733,6 +735,10 @@ export default function App() {
                   name: sharedChar.name,
                   role: sharedChar.role,
                   archetype: sharedChar.archetype,
+                  portraitUrl: sharedChar.portraitUrl,
+                  galleryImages: sharedChar.galleryImages?.map((img) => ({
+                    ...img,
+                  })),
                   ageAndBuild: sharedChar.ageAndBuild,
                   appearanceAndVoice: sharedChar.appearanceAndVoice,
                   motivation: sharedChar.motivation,
@@ -966,6 +972,7 @@ export default function App() {
       id,
       sharedSourceId: sharedSourceId || profile.sharedSourceId,
       arc: { ...profile.arc },
+      galleryImages: profile.galleryImages?.map((img) => ({ ...img })),
     };
     updateActiveBook((book) => ({
       ...book,
@@ -982,6 +989,7 @@ export default function App() {
       id: sharedId,
       sharedSourceId: undefined,
       arc: { ...character.arc },
+      galleryImages: character.galleryImages?.map((img) => ({ ...img })),
     };
 
     setWorkspace((prev) => ({
@@ -1027,6 +1035,7 @@ export default function App() {
         id: entryId,
         sharedSourceId: undefined,
         arc: { ...character.arc },
+        galleryImages: character.galleryImages?.map((img) => ({ ...img })),
       };
       return {
         ...prev,
@@ -1345,6 +1354,7 @@ export default function App() {
         ...c,
         id: `char-${Date.now()}-${idx}`,
         arc: { ...c.arc },
+        galleryImages: c.galleryImages?.map((img) => ({ ...img })),
         includeInContext: true,
       })),
       locations: params.locations.map((l, idx) => ({

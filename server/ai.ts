@@ -529,6 +529,32 @@ interface StreamOptions {
   systemPrompt: string;
   messages: Array<{ role: 'user' | 'assistant'; content: string }>;
   onDelta: (chunk: string) => void;
+  onThinking?: () => void;
+  signal?: AbortSignal;
+}
+
+function formatFetchError(
+  provider: string,
+  endpointUrl: string,
+  err: unknown
+): Error {
+  if (err instanceof Error && err.name === 'AbortError') {
+    return err;
+  }
+  const cause =
+    err && typeof err === 'object' && 'cause' in err
+      ? (err as { cause?: { code?: string; message?: string } }).cause
+      : undefined;
+  const code = cause?.code || '';
+  const detail =
+    cause?.message || (err instanceof Error ? err.message : String(err));
+  const hint =
+    provider === 'local'
+      ? ` Verify your Local LLM server is running and reachable at ${endpointUrl}.`
+      : '';
+  return new Error(
+    `Could not reach ${provider} (${endpointUrl})${code ? ` [${code}]` : ''}: ${detail}.${hint}`
+  );
 }
 
 async function streamOpenAICompatible(
@@ -543,18 +569,24 @@ async function streamOpenAICompatible(
     headers.Authorization = `Bearer ${apiKey}`;
   }
 
-  const response = await fetch(`${endpointUrl}/chat/completions`, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({
-      model: opts.model,
-      stream: true,
-      messages: [
-        { role: 'system', content: opts.systemPrompt },
-        ...opts.messages,
-      ],
-    }),
-  });
+  let response: Response;
+  try {
+    response = await fetch(`${endpointUrl}/chat/completions`, {
+      method: 'POST',
+      headers,
+      signal: opts.signal,
+      body: JSON.stringify({
+        model: opts.model,
+        stream: true,
+        messages: [
+          { role: 'system', content: opts.systemPrompt },
+          ...opts.messages,
+        ],
+      }),
+    });
+  } catch (err) {
+    throw formatFetchError(opts.provider, endpointUrl, err);
+  }
 
   if (!response.ok || !response.body) {
     const errText = await response.text().catch(() => '');
@@ -567,6 +599,35 @@ async function streamOpenAICompatible(
   const decoder = new TextDecoder();
   let buffer = '';
 
+  const processLine = (rawLine: string): boolean => {
+    const line = rawLine.trim();
+    if (!line.startsWith('data:')) return false;
+    const payload = line.slice(5).trim();
+    if (!payload) return false;
+    if (payload === '[DONE]') return true;
+    try {
+      const parsed = JSON.parse(payload) as {
+        choices?: Array<{
+          delta?: {
+            content?: string;
+            reasoning_content?: string;
+            reasoning?: string;
+          };
+        }>;
+      };
+      const deltaObj = parsed.choices?.[0]?.delta;
+      if (deltaObj?.reasoning_content || deltaObj?.reasoning) {
+        opts.onThinking?.();
+      }
+      if (deltaObj?.content) {
+        opts.onDelta(deltaObj.content);
+      }
+    } catch {
+      // Ignore partial non-JSON keepalive lines
+    }
+    return false;
+  };
+
   while (true) {
     const { done, value } = await reader.read();
     if (done) break;
@@ -575,22 +636,12 @@ async function streamOpenAICompatible(
     buffer = lines.pop() ?? '';
 
     for (const rawLine of lines) {
-      const line = rawLine.trim();
-      if (!line.startsWith('data:')) continue;
-      const payload = line.slice(5).trim();
-      if (payload === '[DONE]') return;
-      try {
-        const parsed = JSON.parse(payload) as {
-          choices?: Array<{ delta?: { content?: string } }>;
-        };
-        const delta = parsed.choices?.[0]?.delta?.content;
-        if (delta) {
-          opts.onDelta(delta);
-        }
-      } catch {
-        // Ignore partial non-JSON keepalive lines
-      }
+      if (processLine(rawLine)) return;
     }
+  }
+
+  if (buffer.trim()) {
+    processLine(buffer);
   }
 }
 
@@ -614,12 +665,27 @@ export async function streamAIResponse(opts: StreamOptions): Promise<void> {
     });
 
     for await (const event of stream) {
-      if (
-        event.event_type === 'step.delta' &&
-        event.delta.type === 'text' &&
-        event.delta.text
-      ) {
-        opts.onDelta(event.delta.text);
+      if (opts.signal?.aborted) break;
+      if (event.event_type === 'error') {
+        const msg =
+          'error' in event &&
+          event.error &&
+          typeof event.error === 'object' &&
+          'message' in event.error &&
+          typeof event.error.message === 'string'
+            ? event.error.message
+            : 'Gemini reported an error while generating the response.';
+        throw new Error(msg);
+      }
+      if (event.event_type === 'step.delta') {
+        if (event.delta.type === 'text' && event.delta.text) {
+          opts.onDelta(event.delta.text);
+        } else if (
+          event.delta.type === 'thought_summary' ||
+          event.delta.type === 'thought_signature'
+        ) {
+          opts.onThinking?.();
+        }
       }
     }
     return;

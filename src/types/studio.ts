@@ -49,12 +49,20 @@ export interface CharacterArc {
   resolution: string;
 }
 
+export interface CharacterImageAsset {
+  id: string;
+  imageUrl: string;
+  caption?: string;
+}
+
 export interface CharacterProfile {
   id: string;
   sharedSourceId?: string;
   name: string;
   role: string;
   archetype: string;
+  portraitUrl?: string;
+  galleryImages?: CharacterImageAsset[];
   ageAndBuild?: string;
   appearanceAndVoice: string;
   motivation: string;

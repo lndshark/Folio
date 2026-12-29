@@ -7,6 +7,7 @@ import {
   Copy,
   Edit3,
   Flame,
+  Loader2,
   MapPin,
   PanelLeft,
   Play,
@@ -35,7 +36,7 @@ import type {
   SystemPromptPreset,
   WritingStylePreset,
 } from '../types/studio';
-import { countWords } from '../utils/manuscript';
+import { countWords, stripCharacterImages } from '../utils/manuscript';
 
 const PACE_LENGTHS: FreestylePaceLength[] = [
   'Short Beat (~150w)',
@@ -134,9 +135,17 @@ export const FreestyleView: React.FC<FreestyleViewProps> = ({
   const [setupOpen, setSetupOpen] = useState(true);
   const [directionInput, setDirectionInput] = useState('');
   const [isStreaming, setIsStreaming] = useState(false);
+  const [thinkingPhase, setThinkingPhase] = useState<
+    'connecting' | 'thinking' | 'reasoning' | 'writing'
+  >('connecting');
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [streamingProse, setStreamingProse] = useState('');
   const [streamingDirection, setStreamingDirection] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [lastAttempt, setLastAttempt] = useState<{
+    direction: string;
+    baseTurns?: FreestyleTurn[];
+  } | null>(null);
   const [editingTurnId, setEditingTurnId] = useState<string | null>(null);
   const [editingDraft, setEditingDraft] = useState('');
   const [copiedStory, setCopiedStory] = useState(false);
@@ -222,7 +231,19 @@ export const FreestyleView: React.FC<FreestyleViewProps> = ({
 
   useEffect(() => {
     storyEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [activeSession.turns.length, streamingProse]);
+  }, [activeSession.turns.length, isStreaming, streamingProse]);
+
+  useEffect(() => {
+    if (!isStreaming) {
+      setElapsedSeconds(0);
+      return;
+    }
+    const startedAt = Date.now();
+    const timer = window.setInterval(() => {
+      setElapsedSeconds(Math.floor((Date.now() - startedAt) / 1000));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [isStreaming]);
 
   const updateCurrent = (patch: Partial<FreestyleSession>) => {
     onUpdateSession(activeSession.id, patch);
@@ -266,6 +287,7 @@ export const FreestyleView: React.FC<FreestyleViewProps> = ({
   }) => {
     if (isStreaming) return;
     setError(null);
+    setLastAttempt(params);
 
     const priorTurns = params.baseTurns ?? activeSession.turns;
     const storySoFar = priorTurns
@@ -278,11 +300,51 @@ export const FreestyleView: React.FC<FreestyleViewProps> = ({
       (priorTurns.length === 0 ? 'Open the story' : 'Continue the story');
 
     setIsStreaming(true);
+    setThinkingPhase('connecting');
+    setElapsedSeconds(0);
     setStreamingProse('');
     setStreamingDirection(displayDirection);
 
     const controller = new AbortController();
     abortRef.current = controller;
+
+    let accumulated = '';
+
+    const handleSseLine = (raw: string) => {
+      const line = raw.trim();
+      if (!line.startsWith('data:')) return;
+      const jsonText = line.slice(5).trim();
+      if (!jsonText || jsonText === '[DONE]') return;
+      let payload: {
+        type?: string;
+        phase?: string;
+        text?: string;
+        error?: string;
+      };
+      try {
+        payload = JSON.parse(jsonText) as {
+          type?: string;
+          phase?: string;
+          text?: string;
+          error?: string;
+        };
+      } catch {
+        return;
+      }
+      if (payload.type === 'status') {
+        if (payload.phase === 'reasoning') {
+          setThinkingPhase('reasoning');
+        } else if (payload.phase === 'thinking') {
+          setThinkingPhase('thinking');
+        }
+      } else if (payload.type === 'delta' && payload.text) {
+        accumulated += payload.text;
+        setThinkingPhase('writing');
+        setStreamingProse(accumulated);
+      } else if (payload.type === 'error') {
+        throw new Error(payload.error || 'Streaming error occurred.');
+      }
+    };
 
     try {
       const res = await fetch('/api/ai/freestyle/stream', {
@@ -299,7 +361,7 @@ export const FreestyleView: React.FC<FreestyleViewProps> = ({
           title: activeSession.title,
           premise: activeSession.premise,
           paceLength: activeSession.paceLength,
-          characters: selectedCharacters,
+          characters: selectedCharacters.map(stripCharacterImages),
           locations: selectedLocations,
           writingStyle: activeStyle,
           adultConfig: activeSession.adultConfig,
@@ -319,10 +381,11 @@ export const FreestyleView: React.FC<FreestyleViewProps> = ({
         throw new Error('Response stream unavailable.');
       }
 
+      setThinkingPhase('thinking');
+
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
       let buffer = '';
-      let accumulated = '';
 
       while (true) {
         const { done, value } = await reader.read();
@@ -332,20 +395,13 @@ export const FreestyleView: React.FC<FreestyleViewProps> = ({
         buffer = lines.pop() ?? '';
 
         for (const raw of lines) {
-          const line = raw.trim();
-          if (!line.startsWith('data:')) continue;
-          const payload = JSON.parse(line.slice(5).trim()) as {
-            type?: string;
-            text?: string;
-            error?: string;
-          };
-          if (payload.type === 'delta' && payload.text) {
-            accumulated += payload.text;
-            setStreamingProse(accumulated);
-          } else if (payload.type === 'error') {
-            throw new Error(payload.error || 'Streaming error occurred.');
-          }
+          handleSseLine(raw);
         }
+      }
+
+      buffer += decoder.decode();
+      if (buffer.trim()) {
+        handleSseLine(buffer);
       }
 
       if (accumulated.trim()) {
@@ -358,13 +414,27 @@ export const FreestyleView: React.FC<FreestyleViewProps> = ({
           createdAt: new Date().toISOString(),
         };
         updateCurrent({ turns: [...priorTurns, newTurn] });
+        setLastAttempt(null);
+      } else {
+        setError(
+          'The AI returned an empty response. Try adjusting your prompt or switching models.'
+        );
       }
     } catch (err) {
       if ((err as Error).name !== 'AbortError') {
-        setError(
+        const rawMsg =
           err instanceof Error
             ? err.message
-            : 'Unable to generate freestyle story segment.'
+            : 'Unable to generate freestyle story segment.';
+        const isGenericNetworkErr =
+          err instanceof TypeError ||
+          /network error|failed to fetch|load failed|incomplete_chunked/i.test(
+            rawMsg
+          );
+        setError(
+          isGenericNetworkErr
+            ? 'Connection was interrupted before the AI finished responding. Verify your server or AI provider is reachable, then try again.'
+            : rawMsg
         );
       }
     } finally {
@@ -571,7 +641,7 @@ export const FreestyleView: React.FC<FreestyleViewProps> = ({
                     return (
                       <label
                         key={profile.id}
-                        className={`flex items-start gap-2.5 px-2.5 py-2 rounded-lg border text-xs cursor-pointer transition-colors ${
+                        className={`flex items-center gap-2.5 px-2.5 py-2 rounded-lg border text-xs cursor-pointer transition-colors ${
                           checked
                             ? 'border-blue-600/35 bg-blue-600/8 dark:bg-blue-500/10 text-zinc-900 dark:text-zinc-100'
                             : 'border-zinc-200/70 dark:border-zinc-800/80 text-zinc-600 dark:text-zinc-400 hover:bg-zinc-50 dark:hover:bg-zinc-800/40'
@@ -581,8 +651,15 @@ export const FreestyleView: React.FC<FreestyleViewProps> = ({
                           type="checkbox"
                           checked={checked}
                           onChange={() => toggleCharacter(profile.id)}
-                          className="mt-0.5 rounded border-zinc-300 dark:border-zinc-700 accent-blue-600 shrink-0"
+                          className="rounded border-zinc-300 dark:border-zinc-700 accent-blue-600 shrink-0"
                         />
+                        {profile.portraitUrl && (
+                          <img
+                            src={profile.portraitUrl}
+                            alt={profile.name || 'Character'}
+                            className="w-7 h-7 rounded-md object-cover shrink-0 border border-zinc-200/80 dark:border-zinc-700/80"
+                          />
+                        )}
                         <div className="min-w-0 flex-1">
                           <div className="font-medium truncate">
                             {profile.name || 'Unnamed'}
@@ -951,7 +1028,9 @@ export const FreestyleView: React.FC<FreestyleViewProps> = ({
             </div>
 
             {/* Empty State Guidance */}
-            {activeSession.turns.length === 0 && !streamingProse && (
+            {activeSession.turns.length === 0 &&
+              !streamingProse &&
+              !isStreaming && (
               <div className="py-6 space-y-5">
                 <div className="space-y-1.5">
                   <h3 className="font-display text-2xl font-medium text-zinc-900 dark:text-zinc-100">
@@ -1068,11 +1147,58 @@ export const FreestyleView: React.FC<FreestyleViewProps> = ({
               );
             })}
 
+            {/* Thinking Indicator (while waiting for first token) */}
+            {isStreaming && !streamingProse && (
+              <article
+                aria-live="polite"
+                className="space-y-3"
+              >
+                <div className="flex items-center justify-between gap-3 text-xs">
+                  <div className="flex items-center gap-2 text-blue-600 dark:text-blue-400 font-medium min-w-0">
+                    <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                    <span className="truncate">
+                      {selectedModel} ·{' '}
+                      {thinkingPhase === 'connecting'
+                        ? 'Connecting…'
+                        : thinkingPhase === 'reasoning'
+                          ? 'Reasoning through the scene…'
+                          : 'Thinking…'}{' '}
+                      — {streamingDirection}
+                    </span>
+                  </div>
+                  <span className="text-[11px] text-zinc-400 dark:text-zinc-500 tabular-nums shrink-0">
+                    {elapsedSeconds}s
+                  </span>
+                </div>
+
+                <div className="p-5 rounded-xl bg-white dark:bg-[#141417] border border-zinc-200/80 dark:border-zinc-800 space-y-3">
+                  <div className="space-y-2.5" aria-hidden="true">
+                    <div className="h-3 w-full rounded bg-zinc-100 dark:bg-zinc-800/80 animate-pulse" />
+                    <div className="h-3 w-11/12 rounded bg-zinc-100 dark:bg-zinc-800/80 animate-pulse" />
+                    <div className="h-3 w-4/5 rounded bg-zinc-100 dark:bg-zinc-800/80 animate-pulse" />
+                  </div>
+                  <div className="text-[11px] text-zinc-400 dark:text-zinc-500">
+                    {thinkingPhase === 'reasoning'
+                      ? 'Shaping character dynamics, pacing, and tone before drafting prose…'
+                      : 'Preparing next beat using your selected cast, locations, and writing style…'}
+                  </div>
+                </div>
+              </article>
+            )}
+
             {/* Live Streaming Beat */}
             {streamingProse && (
               <article className="space-y-2.5">
-                <div className="text-[11px] font-medium text-blue-600 dark:text-blue-400">
-                  {selectedModel} · Writing — {streamingDirection}
+                <div className="flex items-center justify-between gap-3 text-[11px] font-medium text-blue-600 dark:text-blue-400">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <Loader2 className="w-3 h-3 animate-spin shrink-0" />
+                    <span className="truncate">
+                      {selectedModel} · Writing — {streamingDirection}
+                    </span>
+                  </div>
+                  <span className="text-zinc-400 dark:text-zinc-500 font-normal tabular-nums shrink-0">
+                    {countWords(streamingProse).toLocaleString()} words
+                  </span>
                 </div>
                 <div className="manuscript-prose text-[16px] leading-[1.85] text-zinc-800 dark:text-zinc-200">
                   <ReactMarkdown remarkPlugins={[remarkGfm]}>
@@ -1083,8 +1209,18 @@ export const FreestyleView: React.FC<FreestyleViewProps> = ({
             )}
 
             {error && (
-              <div className="p-3.5 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/60 text-xs text-red-700 dark:text-red-300">
-                {error}
+              <div className="p-3.5 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/60 text-xs text-red-700 dark:text-red-300 flex items-center justify-between gap-3">
+                <span>{error}</span>
+                {lastAttempt && !isStreaming && (
+                  <button
+                    type="button"
+                    onClick={() => runFreestyleBeat(lastAttempt)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium bg-red-600 text-white hover:bg-red-700 transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <RefreshCw className="w-3 h-3" />
+                    <span>Retry</span>
+                  </button>
+                )}
               </div>
             )}
 

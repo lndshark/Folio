@@ -30,6 +30,10 @@ import type {
   WritingStylePreset,
 } from '../types/studio';
 import { DEFAULT_ADULT_CONFIG } from '../data/starterWorkspace';
+import {
+  stripBookImagesForAI,
+  stripSeriesImagesForAI,
+} from '../utils/manuscript';
 import { SensoryGeneratorTab } from './SensoryGeneratorTab';
 
 export type AIPanelTab = 'chat' | 'alternates' | 'twists' | 'sensory';
@@ -253,8 +257,11 @@ export const AICowriterPanel: React.FC<AICowriterPanelProps> = ({
         provider: selectedProvider,
         model: selectedModel,
         systemPrompt: activePromptPreset?.content || '',
-        book,
-        seriesContext: seriesContext && includeSeries ? seriesContext : null,
+        book: stripBookImagesForAI(book),
+        seriesContext:
+          seriesContext && includeSeries
+            ? stripSeriesImagesForAI(seriesContext)
+            : null,
         writingStyle: includeStyle ? activeStyle : null,
         includeChapter,
         includeCharacters,
@@ -280,6 +287,33 @@ export const AICowriterPanel: React.FC<AICowriterPanelProps> = ({
     let buffer = '';
     let accumulated = '';
 
+    const handleSseLine = (raw: string) => {
+      const line = raw.trim();
+      if (!line.startsWith('data:')) return;
+      const jsonText = line.slice(5).trim();
+      if (!jsonText || jsonText === '[DONE]') return;
+      let payload: {
+        type?: string;
+        text?: string;
+        error?: string;
+      };
+      try {
+        payload = JSON.parse(jsonText) as {
+          type?: string;
+          text?: string;
+          error?: string;
+        };
+      } catch {
+        return;
+      }
+      if (payload.type === 'delta' && payload.text) {
+        accumulated += payload.text;
+        onDelta(accumulated);
+      } else if (payload.type === 'error') {
+        throw new Error(payload.error || 'Streaming error occurred.');
+      }
+    };
+
     while (true) {
       const { done, value } = await reader.read();
       if (done) break;
@@ -288,20 +322,13 @@ export const AICowriterPanel: React.FC<AICowriterPanelProps> = ({
       buffer = lines.pop() ?? '';
 
       for (const raw of lines) {
-        const line = raw.trim();
-        if (!line.startsWith('data:')) continue;
-        const payload = JSON.parse(line.slice(5).trim()) as {
-          type?: string;
-          text?: string;
-          error?: string;
-        };
-        if (payload.type === 'delta' && payload.text) {
-          accumulated += payload.text;
-          onDelta(accumulated);
-        } else if (payload.type === 'error') {
-          throw new Error(payload.error || 'Streaming error occurred.');
-        }
+        handleSseLine(raw);
       }
+    }
+
+    buffer += decoder.decode();
+    if (buffer.trim()) {
+      handleSseLine(buffer);
     }
 
     return accumulated;
@@ -407,8 +434,11 @@ export const AICowriterPanel: React.FC<AICowriterPanelProps> = ({
         body: JSON.stringify({
           provider: selectedProvider,
           model: selectedModel,
-          book,
-          seriesContext: seriesContext && includeSeries ? seriesContext : null,
+          book: stripBookImagesForAI(book),
+          seriesContext:
+            seriesContext && includeSeries
+              ? stripSeriesImagesForAI(seriesContext)
+              : null,
           writingStyle: includeStyle ? activeStyle : null,
           focusPrompt: twistFocus.trim(),
           systemPrompt: activePromptPreset?.content || '',

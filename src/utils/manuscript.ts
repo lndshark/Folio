@@ -1,4 +1,8 @@
-import type { BookProject } from '../types/studio';
+import type {
+  BookProject,
+  CharacterProfile,
+  SeriesContextPayload,
+} from '../types/studio';
 
 export function countWords(text: string): number {
   const cleaned = text.trim();
@@ -203,3 +207,53 @@ export function renderTypographicCoverDataUrl(params: {
 
   return canvas.toDataURL('image/jpeg', 0.92);
 }
+
+/**
+ * Strips base64 portrait/gallery image data from a CharacterProfile before
+ * sending it to text-only AI endpoints so payloads stay tiny and never trip
+ * reverse-proxy body size limits.
+ */
+export function stripCharacterImages(char: CharacterProfile): CharacterProfile {
+  return {
+    ...char,
+    portraitUrl: undefined,
+    galleryImages: undefined,
+  };
+}
+
+/**
+ * Strips cover art, illustrations, and character images from a BookProject
+ * before sending story context to AI endpoints.
+ */
+export function stripBookImagesForAI(book: BookProject): BookProject {
+  return {
+    ...book,
+    metadata: {
+      ...book.metadata,
+      coverImageUrl: '',
+    },
+    chapters: book.chapters.map((ch) => ({
+      ...ch,
+      illustration: undefined,
+    })),
+    characters: book.characters.map(stripCharacterImages),
+  };
+}
+
+/**
+ * Strips portrait/gallery images from shared characters inside a SeriesContextPayload.
+ */
+export function stripSeriesImagesForAI(
+  seriesContext: SeriesContextPayload | null | undefined
+): SeriesContextPayload | null {
+  if (!seriesContext) return null;
+  return {
+    ...seriesContext,
+    series: {
+      ...seriesContext.series,
+      sharedCharacters:
+        seriesContext.series.sharedCharacters.map(stripCharacterImages),
+    },
+  };
+}
+
