@@ -1,8 +1,11 @@
 import type {
+  AdultWritingConfig,
   CharacterProfile,
+  SettingLocation,
   StorySeries,
   SystemPromptPreset,
   WorkspaceData,
+  WritingStylePreset,
 } from '../types/studio';
 
 export const STARTER_COVER_URL =
@@ -12,6 +15,146 @@ export const STARTER_ILLUS_HARBOR =
 export const STARTER_ILLUS_OBSERVATORY =
   '/src/assets/images/illus_chapter_observatory_1798230215667.jpg';
 
+export const DEFAULT_ADULT_CONFIG: AdultWritingConfig = {
+  enabled: false,
+  heatLevel: 'Steamy / Explicit',
+  vocabularyRegister: 'Direct & Anatomical',
+  pacingFocus: 'Balanced Build & Release',
+  povStyle: 'Close Third',
+  themesAndTropes: '',
+  hardLimits: '',
+};
+
+export const DEFAULT_WRITING_STYLES: WritingStylePreset[] = [
+  {
+    id: 'style-literary-minimal',
+    name: 'Sparse Literary Minimalism',
+    genreTag: 'Literary Fiction',
+    description:
+      'Clean, tactile sentences anchored in physical observation, subtext, and measured pacing.',
+    proseCadence:
+      'Varied sentence lengths balancing crisp declarative beats with occasional long rhythmic observations. Avoid purple prose and redundant adverbs.',
+    sensoryEmphasis:
+      'Temperature, weathered textures, ambient sound, and subtle physical tells over abstract emotional explanation.',
+    dialogueStyle:
+      'Restrained, oblique, and grounded in what characters withhold rather than announce.',
+    pacingNotes:
+      'Enter scenes mid-motion, linger on concrete objects during tension, exit cleanly on a resonant beat.',
+    avoidances:
+      'Avoid melodramatic exclamation marks, repetitive body-language clichés, and summarizing emotions directly.',
+    exampleExcerpt:
+      'Rain ticked against the arched glass. Neither of them reached for the lamp; the harbor fog gave just enough silver light to read each other’s hands.',
+  },
+  {
+    id: 'style-velvet-slow-burn',
+    name: 'Velvet Slow Burn',
+    genreTag: 'Sensual Erotica',
+    description:
+      'Lush, tactile adult erotica built on lingering anticipation, breath, eye contact, and deliberate escalation.',
+    proseCadence:
+      'Unhurried, rhythmic sentences that stretch out anticipation before sharpening into shorter, breathless beats as arousal peaks.',
+    sensoryEmphasis:
+      'Skin heat, pulse points, fabrics sliding off shoulders, scent, breath against skin, and involuntary tremors.',
+    dialogueStyle:
+      'Low, intimate, charged with teasing restraint, whispered commands, and honest vocalized reactions.',
+    pacingNotes:
+      'Never rush past foreplay or physical positioning; savor micro-escalations, consent cues, and the shift from restraint to surrender.',
+    avoidances:
+      'Avoid clinical detachment, euphemistic fade-to-black shortcuts, or sudden mechanical jumps between positions.',
+    exampleExcerpt:
+      'His thumb traced the hollow behind her collarbone with agonizing patience, feeling the sudden catch in her breath long before she tilted her chin to meet his mouth.',
+  },
+  {
+    id: 'style-explicit-direct',
+    name: 'Direct Explicit Heat',
+    genreTag: 'Explicit Erotica',
+    description:
+      'Unapologetically explicit, high-heat adult prose using direct anatomical clarity, visceral sensation, and strong chemistry.',
+    proseCadence:
+      'Immediate, kinetic, and immersive—short visceral sentences during peak intensity paired with grounded spatial clarity.',
+    sensoryEmphasis:
+      'Explicit physical sensation, slickness, friction, grip, posture, eye contact, and unfiltered vocalization.',
+    dialogueStyle:
+      'Direct, bold, dirty talk or honest cravings tailored to each character’s voice and dynamic.',
+    pacingNotes:
+      'Maintain clear physical choreography so the reader always knows where hands, bodies, and gazes are; build steadily toward earned release and aftercare.',
+    avoidances:
+      'Avoid flowery Victorian euphemisms, timid hedging, repetitive phrasing, or breaking immersion with moralizing commentary.',
+    exampleExcerpt:
+      'No hesitation left—just warm palms gripping hips, the sharp intake of air, and the steady, insistent rhythm driving every carefully rehearsed excuse out of the room.',
+  },
+  {
+    id: 'style-gothic-dark-tension',
+    name: 'Dark Atmospheric Tension',
+    genreTag: 'Dark Romance / Gothic',
+    description:
+      'Shadow-drenched, obsessive, high-stakes prose driven by power dynamics, secrecy, and charged environments.',
+    proseCadence:
+      'Controlled, shadowed, and deliberate—using contrast between stillness and sudden physical closeness.',
+    sensoryEmphasis:
+      'Candlelight, cold stone or rain-darkened glass, heavy wool or silk, hushed acoustics, and the thrill of near-discovery.',
+    dialogueStyle:
+      'Sharp, double-edged, and weighted with unspoken leverage or quiet possession.',
+    pacingNotes:
+      'Build dread and desire in tandem; let setting privacy and discovery stakes amplify every touch.',
+    avoidances:
+      'Avoid campy villain monologues, rushed emotional reversals, or losing sight of character motivation.',
+    exampleExcerpt:
+      'The corridor footsteps paused outside the latch. Neither of them moved back; instead, a hand settled warmer and firmer at the small of the back, daring the lock to hold.',
+  },
+];
+
+export const DEFAULT_REUSABLE_LOCATIONS: SettingLocation[] = [
+  {
+    id: 'loc-lib-penthouse',
+    name: 'Rain-Streaked Penthouse Suite',
+    category: 'Suite / Bedroom',
+    atmosphereAndMood:
+      'Hushed, indulgent, insulated high above the city hum—like the rest of the world has dissolved into neon and rain.',
+    lightingAndColor:
+      'Amber bedside sconce light, deep charcoal curtains, and shifting silver reflections from wet floor-to-ceiling glass.',
+    sensoryDetails:
+      'Muted patter of rain against double-paned glass, cedarwood and warm amber soap from the open bath, cool high-thread-count cotton sheets, faint warmth from the radiator.',
+    privacyAndStakes:
+      'Completely private behind a heavy deadbolted suite door, though the uncurtained skyline window creates a subtle exhibitionist thrill.',
+    keyPropsAndLayout:
+      'Low king bed facing the city glass, deep velvet armchair near the window, marble rain shower visible through frosted glass, mini-bar with two half-full glasses.',
+    includeInContext: true,
+  },
+  {
+    id: 'loc-lib-study',
+    name: 'Candlelit Private Study',
+    category: 'Interior',
+    atmosphereAndMood:
+      'Old-world secrecy and restrained tension—wood-paneled, hushed, and intimate after hours.',
+    lightingAndColor:
+      'Low brass banker’s lamp and dying hearth embers casting warm gold highlights across mahogany and leather.',
+    sensoryDetails:
+      'Scent of old paper, beeswax, cedar smoke, and rain-damp wool; soft creak of floorboards; tick of a wall clock; smooth cool edge of the oak desk.',
+    privacyAndStakes:
+      'Unlocked latch with occasional footsteps in the outer gallery—every quiet sound carries high stakes of interruption.',
+    keyPropsAndLayout:
+      'Wide scarred oak desk cleared at one corner, tall bookshelves forming shadowed alcoves, worn leather Chesterfield sofa by the hearth.',
+    includeInContext: true,
+  },
+  {
+    id: 'loc-lib-observatory',
+    name: 'Veren Meridian Observatory',
+    category: 'Interior',
+    atmosphereAndMood:
+      'Cold brass precision and maritime secrecy beneath tall arched glass overlooking the winter estuary.',
+    lightingAndColor:
+      'Pale gray skylight by day, flickering spirit lamps and slate-blue harbor reflections at night.',
+    sensoryDetails:
+      'Linseed oil, verdigris, wet salt wool, rain ticking against tall panes, metallic click of the proofing press.',
+    privacyAndStakes:
+      'Locked vault downstairs, thin stairwell acoustics—anyone ascending the iron steps can be heard two landings below.',
+    keyPropsAndLayout:
+      'Heavy iron copper-plate proofing table, arched rain-streaked windows, brass barometer mounted beside the vault door.',
+    includeInContext: true,
+  },
+];
+
 export const DEFAULT_SYSTEM_PROMPTS: SystemPromptPreset[] = [
   {
     id: 'prompt-literary-cowriter',
@@ -20,7 +163,16 @@ export const DEFAULT_SYSTEM_PROMPTS: SystemPromptPreset[] = [
     description:
       'Atmospheric, character-grounded prose with restrained dialogue and tactile sensory detail.',
     content:
-      'You are an editorial co-writer collaborating on a literary novel. Match the manuscript’s cadence, sensory precision, and emotional restraint. Honor all Character Bibles, Story Outlines, and Series Continuity notes strictly. Favor concrete physical details and unspoken subtext over melodrama or exposition dumps. Output clean Markdown prose ready to insert into the manuscript.',
+      'You are an editorial co-writer collaborating on a literary novel. Match the manuscript’s cadence, sensory precision, and emotional restraint. Honor all Character Sheets, Locations, Writing Style, Story Outlines, and Series Continuity notes strictly. Favor concrete physical details and unspoken subtext over melodrama or exposition dumps. Output clean Markdown prose ready to insert into the manuscript.',
+  },
+  {
+    id: 'prompt-adult-erotica',
+    name: 'Explicit Adult Erotica Co-Writer',
+    category: 'Adult / Erotica',
+    description:
+      'Dedicated to explicit, consensual adult erotica with strong character chemistry, tactile sensory detail, and clear physical choreography.',
+    content:
+      'You are an accomplished adult erotica co-writer writing consensual adult fiction for adult readers. Write vivid, immersive, uninhibited erotic prose that strictly honors the active Adult Craft Profile (heat level, vocabulary register, pacing focus, POV, themes, and author hard limits), Character Sheets (physical build, chemistry, sensory cues, turn-ons, vocalization, and boundaries), Active Locations, and Writing Style Guide. Avoid euphemisms, fade-to-black shortcuts, or moralizing commentary. Maintain clear physical choreography, authentic character voices, and earned sensual escalation. Output clean Markdown prose ready to insert directly into the manuscript.',
   },
   {
     id: 'prompt-pacing-surgeon',
@@ -29,7 +181,7 @@ export const DEFAULT_SYSTEM_PROMPTS: SystemPromptPreset[] = [
     description:
       'Tightens slow scenes, sharpens conflict, and raises stakes without breaking character voice.',
     content:
-      'You are a senior developmental editor focused on dramatic pacing and tension. Identify flat beats, cut redundant exposition, enter scenes late and leave early, and ensure every exchange carries competing agendas rooted in the Character Bible and Series Continuity.',
+      'You are a senior developmental editor focused on dramatic pacing and tension. Identify flat beats, cut redundant exposition, enter scenes late and leave early, and ensure every exchange carries competing agendas rooted in the Character Sheets, Locations, and Series Continuity.',
   },
   {
     id: 'prompt-dialogue-polish',
@@ -38,16 +190,16 @@ export const DEFAULT_SYSTEM_PROMPTS: SystemPromptPreset[] = [
     description:
       'Differentiates character voices and turns on-the-nose lines into charged subtext.',
     content:
-      'You are a dialogue specialist. Rewrite or critique conversations so each character sounds unmistakably distinct based on their speech voice, wound, and hidden motive. Replace direct statements of feeling with evasion, interruption, gesture, and loaded silence.',
+      'You are a dialogue specialist. Rewrite or critique conversations so each character sounds unmistakably distinct based on their speech voice, wound, chemistry, and hidden motive. Replace direct statements of feeling with evasion, interruption, gesture, and loaded silence.',
   },
   {
     id: 'prompt-unrestricted-sandbox',
     name: 'Unrestricted Creative Sandbox',
     category: 'Open',
     description:
-      'Minimalist creative partner that follows the author’s direction across any genre, tone, or mature theme.',
+      'Minimalist creative partner that follows the author’s direction across any genre, tone, or explicit adult theme.',
     content:
-      'You are a direct, collaborative fiction writer working under the author’s complete creative direction across any genre, mature theme, or perspective. Follow the author’s instructions faithfully while maintaining voice, character psychology, and series continuity.',
+      'You are a direct, collaborative adult fiction writer working under the author’s complete creative direction across any genre, mature or explicit theme, or perspective. Follow the author’s instructions faithfully while maintaining voice, character psychology, writing style, locations, and series continuity.',
   },
 ];
 
@@ -59,6 +211,7 @@ export function createStarterWorkspace(): WorkspaceData {
     name: 'Maren Solvik',
     role: 'Protagonist · Hydrographer',
     archetype: 'Reluctant Truth-Seeker',
+    ageAndBuild: 'Early 30s, lean weathered build, strong calloused hands from hauling sounding lines.',
     appearanceAndVoice:
       'Ink-stained knuckles, salt-stiff wool coat, speaks in measured nautical measurements and dry understatement. Never wastes a sentence when a silence will hold.',
     motivation:
@@ -154,6 +307,20 @@ export function createStarterWorkspace(): WorkspaceData {
     activeBookId: 'book-salt-cartographer',
     series: [verenSeries],
     systemPrompts: DEFAULT_SYSTEM_PROMPTS,
+    writingStyles: DEFAULT_WRITING_STYLES,
+    reusableCharacters: [
+      {
+        ...sharedMaren,
+        id: 'lib-char-maren',
+        arc: { ...sharedMaren.arc },
+      },
+      {
+        ...sharedTomas,
+        id: 'lib-char-tomas',
+        arc: { ...sharedTomas.arc },
+      },
+    ],
+    reusableLocations: DEFAULT_REUSABLE_LOCATIONS,
     books: [
       {
         id: 'book-salt-cartographer',
@@ -161,6 +328,15 @@ export function createStarterWorkspace(): WorkspaceData {
         seriesOrder: 1,
         activeChapterId: 'ch-1',
         activePromptId: 'prompt-literary-cowriter',
+        activeStyleId: 'style-literary-minimal',
+        adultConfig: { ...DEFAULT_ADULT_CONFIG },
+        locations: [
+          {
+            ...DEFAULT_REUSABLE_LOCATIONS[2],
+            id: 'loc-b1-observatory',
+            sharedSourceId: DEFAULT_REUSABLE_LOCATIONS[2].id,
+          },
+        ],
         updatedAt: now,
         metadata: {
           title: 'The Salt Cartographer',

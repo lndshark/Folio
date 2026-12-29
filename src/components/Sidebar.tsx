@@ -9,6 +9,7 @@ import {
   GitBranch,
   Layers,
   LayoutGrid,
+  MapPin,
   Moon,
   Plus,
   Settings,
@@ -94,9 +95,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
     },
     {
       id: 'characters',
-      label: 'Character Bible',
+      label: 'Character Sheets',
       icon: <Users className="w-4 h-4" />,
       meta: `${activeBook.characters.length}`,
+    },
+    {
+      id: 'locations',
+      label: 'Locations',
+      icon: <MapPin className="w-4 h-4" />,
+      meta: `${(activeBook.locations || []).length}`,
     },
     {
       id: 'outline',
@@ -106,7 +113,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     },
     {
       id: 'prompts',
-      label: 'System Prompts',
+      label: 'Styles & Prompts',
       icon: <Sliders className="w-4 h-4" />,
     },
     {

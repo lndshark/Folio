@@ -1,6 +1,9 @@
 import React, { useMemo, useState } from 'react';
 import {
+  BookmarkPlus,
   Check,
+  ChevronDown,
+  ChevronUp,
   Download,
   Layers,
   Plus,
@@ -16,6 +19,8 @@ import type {
 
 interface CharacterBibleViewProps {
   characters: CharacterProfile[];
+  reusableCharacters: CharacterProfile[];
+  adultModeEnabled: boolean;
   activeBookSeries?: StorySeries | null;
   allBooks: BookProject[];
   activeBookId: string;
@@ -24,6 +29,8 @@ interface CharacterBibleViewProps {
     profile: CharacterProfile,
     sharedSourceId?: string
   ) => string;
+  onSaveCharacterToLibrary: (character: CharacterProfile) => void;
+  onDeleteLibraryCharacter: (id: string) => void;
   onShareCharacterToSeries?: (character: CharacterProfile) => void;
   onUpdateCharacter: (id: string, patch: Partial<CharacterProfile>) => void;
   onDeleteCharacter: (id: string) => void;
@@ -32,11 +39,15 @@ interface CharacterBibleViewProps {
 
 export const CharacterBibleView: React.FC<CharacterBibleViewProps> = ({
   characters,
+  reusableCharacters,
+  adultModeEnabled,
   activeBookSeries,
   allBooks,
   activeBookId,
   onAddCharacter,
   onImportCharacter,
+  onSaveCharacterToLibrary,
+  onDeleteLibraryCharacter,
   onShareCharacterToSeries,
   onUpdateCharacter,
   onDeleteCharacter,
@@ -46,8 +57,9 @@ export const CharacterBibleView: React.FC<CharacterBibleViewProps> = ({
   const [query, setQuery] = useState('');
   const [showImportModal, setShowImportModal] = useState(false);
   const [importQuery, setImportQuery] = useState('');
-  const [seriesSavedNotice, setSeriesSavedNotice] = useState<string | null>(
-    null
+  const [savedNotice, setSavedNotice] = useState<string | null>(null);
+  const [showIntimacyFields, setShowIntimacyFields] = useState<boolean>(
+    adultModeEnabled
   );
 
   const filtered = characters.filter((c) => {
@@ -62,6 +74,16 @@ export const CharacterBibleView: React.FC<CharacterBibleViewProps> = ({
 
   const activeCharacter =
     characters.find((c) => c.id === selectedId) || characters[0] || null;
+
+  const hasIntimacyContent = Boolean(
+    activeCharacter &&
+      (activeCharacter.chemistryAndDynamics?.trim() ||
+        activeCharacter.sensoryCuesAndKinks?.trim() ||
+        activeCharacter.boundariesAndLimits?.trim())
+  );
+
+  const intimacyExpanded =
+    adultModeEnabled || showIntimacyFields || hasIntimacyContent;
 
   const otherBooksWithChars = useMemo(
     () =>
@@ -90,6 +112,7 @@ export const CharacterBibleView: React.FC<CharacterBibleViewProps> = ({
   const handleAdd = () => {
     const id = onAddCharacter();
     setSelectedId(id);
+    setSavedNotice(null);
   };
 
   const handleImportSelect = (
@@ -100,9 +123,18 @@ export const CharacterBibleView: React.FC<CharacterBibleViewProps> = ({
     setSelectedId(newId);
     setShowImportModal(false);
     setImportQuery('');
+    setSavedNotice(null);
   };
 
   const normalizedImportQuery = importQuery.trim().toLowerCase();
+
+  const filteredLibraryChars = reusableCharacters.filter(
+    (c) =>
+      !normalizedImportQuery ||
+      c.name.toLowerCase().includes(normalizedImportQuery) ||
+      c.role.toLowerCase().includes(normalizedImportQuery) ||
+      c.archetype.toLowerCase().includes(normalizedImportQuery)
+  );
 
   return (
     <div className="flex-1 min-w-0 h-full flex bg-[#FAFAFA] dark:bg-[#0E0E10] overflow-hidden relative">
@@ -166,7 +198,7 @@ export const CharacterBibleView: React.FC<CharacterBibleViewProps> = ({
                   type="button"
                   onClick={() => {
                     setSelectedId(char.id);
-                    setSeriesSavedNotice(null);
+                    setSavedNotice(null);
                   }}
                   className={`w-full text-left px-5 py-3.5 transition-colors ${
                     isSelected
@@ -264,10 +296,12 @@ export const CharacterBibleView: React.FC<CharacterBibleViewProps> = ({
                   />
                 </div>
 
-                {activeBookSeries && (isLinkedToSeries || seriesSavedNotice) && (
+                {(isLinkedToSeries || savedNotice) && (
                   <div className="mt-2 text-xs text-blue-600 dark:text-blue-400">
-                    {seriesSavedNotice ||
-                      `Linked to ${activeBookSeries.title} shared cast`}
+                    {savedNotice ||
+                      (activeBookSeries
+                        ? `Linked to ${activeBookSeries.title} shared cast`
+                        : '')}
                   </div>
                 )}
               </div>
@@ -296,12 +330,26 @@ export const CharacterBibleView: React.FC<CharacterBibleViewProps> = ({
                   </span>
                 </button>
 
+                <button
+                  type="button"
+                  onClick={() => {
+                    onSaveCharacterToLibrary(activeCharacter);
+                    setSavedNotice(
+                      `Saved “${activeCharacter.name || 'Character'}” to Reusable Character Library`
+                    );
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border border-zinc-200 dark:border-zinc-700 text-zinc-800 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors whitespace-nowrap"
+                >
+                  <BookmarkPlus className="w-3.5 h-3.5" />
+                  <span>Save to Library</span>
+                </button>
+
                 {activeBookSeries && onShareCharacterToSeries && (
                   <button
                     type="button"
                     onClick={() => {
                       onShareCharacterToSeries(activeCharacter);
-                      setSeriesSavedNotice(
+                      setSavedNotice(
                         isLinkedToSeries
                           ? `Updated in ${activeBookSeries.title} shared cast`
                           : `Saved to ${activeBookSeries.title} shared cast`
@@ -341,6 +389,23 @@ export const CharacterBibleView: React.FC<CharacterBibleViewProps> = ({
 
             {/* Core Traits Grid */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+              <div className="space-y-1.5 md:col-span-2">
+                <label className="text-xs font-medium text-zinc-500 dark:text-zinc-400">
+                  Age & Physical Build
+                </label>
+                <input
+                  type="text"
+                  value={activeCharacter.ageAndBuild || ''}
+                  onChange={(e) =>
+                    onUpdateCharacter(activeCharacter.id, {
+                      ageAndBuild: e.target.value,
+                    })
+                  }
+                  placeholder="e.g. Late 20s, tall and broad-shouldered, warm olive skin, sharp jawline, quiet physical confidence..."
+                  className="w-full px-3.5 py-2 text-sm rounded-lg bg-white dark:bg-[#141417] border border-zinc-200 dark:border-zinc-800 text-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-blue-600/25"
+                />
+              </div>
+
               <div className="space-y-1.5">
                 <label className="text-xs font-medium text-zinc-500 dark:text-zinc-400">
                   Appearance & Speech Voice
@@ -353,7 +418,7 @@ export const CharacterBibleView: React.FC<CharacterBibleViewProps> = ({
                       appearanceAndVoice: e.target.value,
                     })
                   }
-                  placeholder="Cadence, physical tells, vocabulary, posture..."
+                  placeholder="Cadence, physical tells, scent, vocabulary, posture..."
                   className="w-full px-3.5 py-2.5 text-sm rounded-lg bg-white dark:bg-[#141417] border border-zinc-200 dark:border-zinc-800 text-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-blue-600/25 resize-y"
                 />
               </div>
@@ -408,6 +473,95 @@ export const CharacterBibleView: React.FC<CharacterBibleViewProps> = ({
                   className="w-full px-3.5 py-2.5 text-sm rounded-lg bg-white dark:bg-[#141417] border border-zinc-200 dark:border-zinc-800 text-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-blue-600/25 resize-y"
                 />
               </div>
+            </div>
+
+            {/* Intimacy, Chemistry & Boundaries Section */}
+            <div className="pt-6 border-t border-zinc-200/80 dark:border-zinc-800/80 space-y-5">
+              <div className="flex items-center justify-between gap-4">
+                <div>
+                  <h3 className="font-display text-lg font-medium text-zinc-900 dark:text-zinc-100">
+                    Intimacy, Chemistry & Sensory Profile
+                  </h3>
+                  <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
+                    Optional adult & romance craft details automatically fed into
+                    AI scenes when this character is in context.
+                  </p>
+                </div>
+                {!adultModeEnabled && !hasIntimacyContent && (
+                  <button
+                    type="button"
+                    onClick={() => setShowIntimacyFields((v) => !v)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border border-zinc-200 dark:border-zinc-700 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors whitespace-nowrap shrink-0"
+                  >
+                    {intimacyExpanded ? (
+                      <>
+                        <ChevronUp className="w-3.5 h-3.5" />
+                        <span>Hide</span>
+                      </>
+                    ) : (
+                      <>
+                        <ChevronDown className="w-3.5 h-3.5" />
+                        <span>Expand</span>
+                      </>
+                    )}
+                  </button>
+                )}
+              </div>
+
+              {intimacyExpanded && (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                  <div className="space-y-1.5 md:col-span-2">
+                    <label className="text-xs font-medium text-zinc-500 dark:text-zinc-400">
+                      Chemistry & Intimate Dynamics
+                    </label>
+                    <textarea
+                      rows={3}
+                      value={activeCharacter.chemistryAndDynamics || ''}
+                      onChange={(e) =>
+                        onUpdateCharacter(activeCharacter.id, {
+                          chemistryAndDynamics: e.target.value,
+                        })
+                      }
+                      placeholder="Dynamic style (dominant, yielding, switch, playful, possessive, tender), how they initiate or respond, power shifts..."
+                      className="w-full px-3.5 py-2.5 text-sm rounded-lg bg-white dark:bg-[#141417] border border-zinc-200 dark:border-zinc-800 text-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-blue-600/25 resize-y"
+                    />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-medium text-zinc-500 dark:text-zinc-400">
+                      Sensory Cues, Turn-Ons & Vocalization
+                    </label>
+                    <textarea
+                      rows={3}
+                      value={activeCharacter.sensoryCuesAndKinks || ''}
+                      onChange={(e) =>
+                        onUpdateCharacter(activeCharacter.id, {
+                          sensoryCuesAndKinks: e.target.value,
+                        })
+                      }
+                      placeholder="Sensitive spots, preferred touch/pace, kinks, dirty talk or quiet breathy reactions, eye contact habits..."
+                      className="w-full px-3.5 py-2.5 text-sm rounded-lg bg-white dark:bg-[#141417] border border-zinc-200 dark:border-zinc-800 text-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-blue-600/25 resize-y"
+                    />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-medium text-zinc-500 dark:text-zinc-400">
+                      Boundaries, Consent Style & Aftercare
+                    </label>
+                    <textarea
+                      rows={3}
+                      value={activeCharacter.boundariesAndLimits || ''}
+                      onChange={(e) =>
+                        onUpdateCharacter(activeCharacter.id, {
+                          boundariesAndLimits: e.target.value,
+                        })
+                      }
+                      placeholder="Character-specific boundaries, check-in style, emotional vulnerabilities, aftercare habits..."
+                      className="w-full px-3.5 py-2.5 text-sm rounded-lg bg-white dark:bg-[#141417] border border-zinc-200 dark:border-zinc-800 text-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-blue-600/25 resize-y"
+                    />
+                  </div>
+                </div>
+              )}
             </div>
 
             {/* Three-Stage Character Arc */}
@@ -526,6 +680,54 @@ export const CharacterBibleView: React.FC<CharacterBibleViewProps> = ({
             </div>
 
             <div className="flex-1 overflow-y-auto p-5 space-y-6">
+              {filteredLibraryChars.length > 0 && (
+                <div className="space-y-2">
+                  <div className="text-xs font-medium uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+                    Reusable Character Library
+                  </div>
+                  <div className="divide-y divide-zinc-200/70 dark:divide-zinc-800/70 rounded-xl border border-zinc-200/80 dark:border-zinc-800/80">
+                    {filteredLibraryChars.map((char) => {
+                      const alreadyPresent = existingNames.has(
+                        char.name.trim().toLowerCase()
+                      );
+                      return (
+                        <div
+                          key={char.id}
+                          className="p-3 flex items-center justify-between gap-3"
+                        >
+                          <div className="min-w-0">
+                            <div className="text-sm font-medium text-zinc-900 dark:text-zinc-100 truncate">
+                              {char.name}
+                            </div>
+                            <div className="text-xs text-zinc-500 dark:text-zinc-400 truncate">
+                              {char.role || 'Reusable'}
+                              {char.archetype ? ` · ${char.archetype}` : ''}
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => handleImportSelect(char)}
+                              className="px-3 py-1.5 rounded-lg text-xs font-medium bg-blue-600 text-white hover:bg-blue-700 transition-colors whitespace-nowrap"
+                            >
+                              {alreadyPresent ? 'Import Copy' : 'Import'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onDeleteLibraryCharacter(char.id)}
+                              title="Remove from reusable library"
+                              className="p-1.5 rounded-lg text-zinc-400 hover:text-red-600 dark:hover:text-red-400 transition-colors"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
               {activeBookSeries && activeBookSeries.sharedCharacters.length > 0 && (
                 <div className="space-y-2">
                   <div className="text-xs font-medium uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
@@ -619,9 +821,11 @@ export const CharacterBibleView: React.FC<CharacterBibleViewProps> = ({
                   );
                 })
               ) : (
-                !activeBookSeries?.sharedCharacters.length && (
+                !activeBookSeries?.sharedCharacters.length &&
+                filteredLibraryChars.length === 0 && (
                   <div className="py-8 text-center text-xs text-zinc-500 dark:text-zinc-400">
-                    No reusable characters found in other projects yet.
+                    No reusable characters found yet. Save any character sheet to
+                    your library to reuse across projects.
                   </div>
                 )
               )}

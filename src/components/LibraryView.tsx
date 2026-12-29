@@ -36,6 +36,7 @@ interface LibraryViewProps {
     genre?: string;
     seriesId?: string;
     copySharedCharacters?: boolean;
+    adultMode?: boolean;
   }) => void;
   onDeleteBook: (bookId: string) => void;
   onAssignBookToSeries: (bookId: string, seriesId: string | undefined) => void;
@@ -95,6 +96,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   const [newProjectGenre, setNewProjectGenre] = useState('Literary Fiction');
   const [newProjectSeriesId, setNewProjectSeriesId] = useState('');
   const [copySeriesCast, setCopySeriesCast] = useState(true);
+  const [newProjectAdultMode, setNewProjectAdultMode] = useState(false);
 
   const [showNewSeries, setShowNewSeries] = useState(false);
   const [newSeriesTitle, setNewSeriesTitle] = useState('');
@@ -162,12 +164,16 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     onCreateBook({
       title,
       author: newProjectAuthor.trim() || currentUser.displayName,
-      genre: newProjectGenre.trim() || 'Fiction',
+      genre:
+        newProjectGenre.trim() ||
+        (newProjectAdultMode ? 'Adult Erotica' : 'Fiction'),
       seriesId: newProjectSeriesId || undefined,
       copySharedCharacters: Boolean(newProjectSeriesId) && copySeriesCast,
+      adultMode: newProjectAdultMode,
     });
     setNewProjectTitle('');
     setNewProjectSeriesId('');
+    setNewProjectAdultMode(false);
     setShowNewProject(false);
   };
 
@@ -690,6 +696,29 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                   ))}
                 </select>
               </div>
+
+              <label className="flex items-start gap-2 text-xs text-zinc-600 dark:text-zinc-400 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={newProjectAdultMode}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    setNewProjectAdultMode(checked);
+                    if (
+                      checked &&
+                      (!newProjectGenre.trim() ||
+                        newProjectGenre === 'Literary Fiction')
+                    ) {
+                      setNewProjectGenre('Adult Erotica');
+                    }
+                  }}
+                  className="mt-0.5 rounded border-zinc-300 dark:border-zinc-700 accent-blue-600"
+                />
+                <span>
+                  Optimize for explicit adult erotica (enables Adult Mode,
+                  explicit craft defaults, and intimacy character sheet fields)
+                </span>
+              </label>
 
               {newProjectSeriesId &&
                 (seriesById.get(newProjectSeriesId)?.sharedCharacters.length ||

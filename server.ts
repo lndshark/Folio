@@ -47,6 +47,7 @@ import type {
   SeriesContextPayload,
   UserRole,
   WorkspaceData,
+  WritingStylePreset,
 } from './src/types/studio';
 
 const PORT = Number(process.env.PORT || 3000);
@@ -113,6 +114,15 @@ function readUserWorkspace(userId: string, role: UserRole): WorkspaceData {
     return {
       ...parsed,
       series: Array.isArray(parsed.series) ? parsed.series : [],
+      writingStyles: Array.isArray(parsed.writingStyles)
+        ? parsed.writingStyles
+        : undefined,
+      reusableCharacters: Array.isArray(parsed.reusableCharacters)
+        ? parsed.reusableCharacters
+        : [],
+      reusableLocations: Array.isArray(parsed.reusableLocations)
+        ? parsed.reusableLocations
+        : [],
     };
   } catch {
     return createStarterWorkspace();
@@ -455,11 +465,14 @@ async function startServer() {
       model?: string;
       systemPrompt?: string;
       book?: BookProject;
+      writingStyle?: WritingStylePreset | null;
       seriesContext?: SeriesContextPayload | null;
       includeCharacters?: boolean;
+      includeLocations?: boolean;
       includeOutline?: boolean;
       includeChapter?: boolean;
       includeSeries?: boolean;
+      includeStyle?: boolean;
       messages?: Array<{ role: 'user' | 'assistant'; content: string }>;
     };
 
@@ -488,9 +501,12 @@ async function startServer() {
           book: body.book,
           activeChapterId: body.book.activeChapterId,
           includeCharacters: body.includeCharacters ?? true,
+          includeLocations: body.includeLocations ?? true,
           includeOutline: body.includeOutline ?? true,
           includeChapter: body.includeChapter ?? true,
           includeSeries: body.includeSeries ?? true,
+          includeStyle: body.includeStyle ?? true,
+          writingStyle: body.writingStyle,
           seriesContext: body.seriesContext,
         })
       : '';
@@ -542,6 +558,7 @@ async function startServer() {
         provider?: AIProviderId;
         model?: string;
         book?: BookProject;
+        writingStyle?: WritingStylePreset | null;
         seriesContext?: SeriesContextPayload | null;
         focusPrompt?: string;
         systemPrompt?: string;
@@ -560,6 +577,7 @@ async function startServer() {
         provider: body.provider,
         model: String(body.model || ''),
         book: body.book,
+        writingStyle: body.writingStyle,
         seriesContext: body.seriesContext,
         focusPrompt: String(body.focusPrompt || ''),
         systemPrompt:

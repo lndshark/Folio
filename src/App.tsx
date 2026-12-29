@@ -5,13 +5,21 @@ import { AuthScreen } from './components/AuthScreen';
 import { CharacterBibleView } from './components/CharacterBibleView';
 import { ExportStudioView } from './components/ExportStudioView';
 import { LibraryView } from './components/LibraryView';
+import { LocationsView } from './components/LocationsView';
 import { MarkdownEditor } from './components/MarkdownEditor';
 import { OutlineView } from './components/OutlineView';
 import { PromptLibraryView } from './components/PromptLibraryView';
 import { SettingsView } from './components/SettingsView';
 import { FolioLogoMark, Sidebar } from './components/Sidebar';
-import { createStarterWorkspace } from './data/starterWorkspace';
+import {
+  createStarterWorkspace,
+  DEFAULT_ADULT_CONFIG,
+  DEFAULT_REUSABLE_LOCATIONS,
+  DEFAULT_SYSTEM_PROMPTS,
+  DEFAULT_WRITING_STYLES,
+} from './data/starterWorkspace';
 import type {
+  AdultWritingConfig,
   AIProviderId,
   AuthStatusResponse,
   AuthUser,
@@ -24,10 +32,12 @@ import type {
   PlotTwistSuggestion,
   ProviderStatus,
   SeriesContextPayload,
+  SettingLocation,
   StorySeries,
   StudioView,
   SystemPromptPreset,
   WorkspaceData,
+  WritingStylePreset,
 } from './types/studio';
 
 const THEME_STORAGE_KEY = 'folio_studio_theme_v1';
@@ -194,9 +204,36 @@ export default function App() {
         if (res.ok && !cancelled) {
           const data = (await res.json()) as WorkspaceData;
           if (Array.isArray(data.books) && data.books.length > 0) {
+            const loadedPrompts =
+              Array.isArray(data.systemPrompts) && data.systemPrompts.length > 0
+                ? data.systemPrompts
+                : DEFAULT_SYSTEM_PROMPTS;
+            const hasEroticaPrompt = loadedPrompts.some(
+              (p) => p.id === 'prompt-adult-erotica'
+            );
+            const adultPromptTemplate = DEFAULT_SYSTEM_PROMPTS.find(
+              (p) => p.id === 'prompt-adult-erotica'
+            );
+            const normalizedPrompts =
+              !hasEroticaPrompt && adultPromptTemplate
+                ? [...loadedPrompts, adultPromptTemplate]
+                : loadedPrompts;
+
             setWorkspace({
               ...data,
               series: Array.isArray(data.series) ? data.series : [],
+              systemPrompts: normalizedPrompts,
+              writingStyles:
+                Array.isArray(data.writingStyles) &&
+                data.writingStyles.length > 0
+                  ? data.writingStyles
+                  : DEFAULT_WRITING_STYLES,
+              reusableCharacters: Array.isArray(data.reusableCharacters)
+                ? data.reusableCharacters
+                : [],
+              reusableLocations: Array.isArray(data.reusableLocations)
+                ? data.reusableLocations
+                : DEFAULT_REUSABLE_LOCATIONS,
             });
           }
         }
@@ -317,6 +354,14 @@ export default function App() {
   );
 
   const seriesList = workspace.series || [];
+  const writingStyles =
+    workspace.writingStyles && workspace.writingStyles.length > 0
+      ? workspace.writingStyles
+      : DEFAULT_WRITING_STYLES;
+  const reusableCharacters = workspace.reusableCharacters || [];
+  const reusableLocations = workspace.reusableLocations || [];
+  const activeStyle =
+    writingStyles.find((s) => s.id === activeBook.activeStyleId) || null;
   const activeSeries = activeBook.seriesId
     ? seriesList.find((s) => s.id === activeBook.seriesId) || null
     : null;
@@ -365,6 +410,7 @@ export default function App() {
           genre?: string;
           seriesId?: string;
           copySharedCharacters?: boolean;
+          adultMode?: boolean;
         }
   ) => {
     const params = typeof input === 'string' ? { title: input } : input;
@@ -391,18 +437,39 @@ export default function App() {
           }))
         : [];
 
+    const adultPromptId =
+      workspace.systemPrompts.find((p) => p.id === 'prompt-adult-erotica')
+        ?.id ||
+      workspace.systemPrompts[0]?.id ||
+      '';
+    const adultStyleId =
+      writingStyles.find((s) => s.id === 'style-explicit-direct')?.id ||
+      writingStyles[0]?.id;
+
     const newBook: BookProject = {
       id: `book-${Date.now()}`,
       seriesId: targetSeries?.id,
       seriesOrder: nextOrder,
       activeChapterId: firstChapterId,
-      activePromptId: workspace.systemPrompts[0]?.id || '',
+      activePromptId: params.adultMode
+        ? adultPromptId
+        : workspace.systemPrompts[0]?.id || '',
+      activeStyleId: params.adultMode ? adultStyleId : writingStyles[0]?.id,
+      adultConfig: params.adultMode
+        ? {
+            ...DEFAULT_ADULT_CONFIG,
+            enabled: true,
+            heatLevel: 'Unfiltered Explicit',
+            vocabularyRegister: 'Direct & Anatomical',
+          }
+        : { ...DEFAULT_ADULT_CONFIG },
+      locations: [],
       updatedAt: now,
       metadata: {
         title: params.title,
         subtitle: '',
         author: params.author || currentUser.displayName || 'Author Name',
-        genre: params.genre || 'Fiction',
+        genre: params.genre || (params.adultMode ? 'Adult Erotica' : 'Fiction'),
         synopsis: '',
         dedication: '',
         publisher: '',
@@ -612,10 +679,14 @@ export default function App() {
                   name: sharedChar.name,
                   role: sharedChar.role,
                   archetype: sharedChar.archetype,
+                  ageAndBuild: sharedChar.ageAndBuild,
                   appearanceAndVoice: sharedChar.appearanceAndVoice,
                   motivation: sharedChar.motivation,
                   flawOrWound: sharedChar.flawOrWound,
                   relationships: sharedChar.relationships,
+                  chemistryAndDynamics: sharedChar.chemistryAndDynamics,
+                  sensoryCuesAndKinks: sharedChar.sensoryCuesAndKinks,
+                  boundariesAndLimits: sharedChar.boundariesAndLimits,
                 }
               : c
           ),
@@ -887,6 +958,235 @@ export default function App() {
     }));
   };
 
+  const handleSaveCharacterToLibrary = (character: CharacterProfile) => {
+    setWorkspace((prev) => {
+      const existing = prev.reusableCharacters || [];
+      const normalizedName = character.name.trim().toLowerCase();
+      const match = existing.find(
+        (c) =>
+          c.id === character.sharedSourceId ||
+          (normalizedName && c.name.trim().toLowerCase() === normalizedName)
+      );
+      const entryId = match ? match.id : `lib-char-${Date.now()}`;
+      const savedEntry: CharacterProfile = {
+        ...character,
+        id: entryId,
+        sharedSourceId: undefined,
+        arc: { ...character.arc },
+      };
+      return {
+        ...prev,
+        reusableCharacters: match
+          ? existing.map((c) => (c.id === entryId ? savedEntry : c))
+          : [savedEntry, ...existing],
+      };
+    });
+  };
+
+  const handleDeleteLibraryCharacter = (id: string) => {
+    setWorkspace((prev) => ({
+      ...prev,
+      reusableCharacters: (prev.reusableCharacters || []).filter(
+        (c) => c.id !== id
+      ),
+    }));
+  };
+
+  // Locations & Settings actions
+  const handleAddLocation = (): string => {
+    const id = `loc-${Date.now()}`;
+    const location: SettingLocation = {
+      id,
+      name: 'New Location',
+      category: 'Suite / Bedroom',
+      atmosphereAndMood: '',
+      lightingAndColor: '',
+      sensoryDetails: '',
+      privacyAndStakes: '',
+      keyPropsAndLayout: '',
+      includeInContext: true,
+    };
+    updateActiveBook((book) => ({
+      ...book,
+      locations: [...(book.locations || []), location],
+    }));
+    return id;
+  };
+
+  const handleUpdateLocation = (
+    id: string,
+    patch: Partial<SettingLocation>
+  ) => {
+    updateActiveBook((book) => ({
+      ...book,
+      locations: (book.locations || []).map((l) =>
+        l.id === id ? { ...l, ...patch } : l
+      ),
+    }));
+  };
+
+  const handleDeleteLocation = (id: string) => {
+    updateActiveBook((book) => ({
+      ...book,
+      locations: (book.locations || []).filter((l) => l.id !== id),
+    }));
+  };
+
+  const handleImportLocation = (
+    location: SettingLocation,
+    sharedSourceId?: string
+  ): string => {
+    const id = `loc-${Date.now()}`;
+    const imported: SettingLocation = {
+      ...location,
+      id,
+      sharedSourceId: sharedSourceId || location.sharedSourceId,
+    };
+    updateActiveBook((book) => ({
+      ...book,
+      locations: [...(book.locations || []), imported],
+    }));
+    return id;
+  };
+
+  const handleSaveLocationToLibrary = (location: SettingLocation) => {
+    setWorkspace((prev) => {
+      const existing = prev.reusableLocations || [];
+      const normalizedName = location.name.trim().toLowerCase();
+      const match = existing.find(
+        (l) =>
+          l.id === location.sharedSourceId ||
+          (normalizedName && l.name.trim().toLowerCase() === normalizedName)
+      );
+      const entryId = match ? match.id : `lib-loc-${Date.now()}`;
+      const savedEntry: SettingLocation = {
+        ...location,
+        id: entryId,
+        sharedSourceId: undefined,
+      };
+      return {
+        ...prev,
+        reusableLocations: match
+          ? existing.map((l) => (l.id === entryId ? savedEntry : l))
+          : [savedEntry, ...existing],
+      };
+    });
+  };
+
+  const handleDeleteLibraryLocation = (id: string) => {
+    setWorkspace((prev) => ({
+      ...prev,
+      reusableLocations: (prev.reusableLocations || []).filter(
+        (l) => l.id !== id
+      ),
+    }));
+  };
+
+  // Writing Styles & Adult / Erotica Craft actions
+  const handleAddStyle = (): string => {
+    const id = `style-${Date.now()}`;
+    const style: WritingStylePreset = {
+      id,
+      name: 'Custom Writing Style',
+      genreTag: activeBook.adultConfig?.enabled
+        ? 'Explicit Erotica'
+        : 'Custom Voice',
+      description: 'Reusable narrative voice and sensory ruleset.',
+      proseCadence: '',
+      sensoryEmphasis: '',
+      dialogueStyle: '',
+      pacingNotes: '',
+      avoidances: '',
+      exampleExcerpt: '',
+    };
+    setWorkspace((prev) => ({
+      ...prev,
+      writingStyles: [
+        ...(prev.writingStyles?.length
+          ? prev.writingStyles
+          : DEFAULT_WRITING_STYLES),
+        style,
+      ],
+    }));
+    return id;
+  };
+
+  const handleDuplicateStyle = (style: WritingStylePreset): string => {
+    const id = `style-${Date.now()}`;
+    setWorkspace((prev) => ({
+      ...prev,
+      writingStyles: [
+        ...(prev.writingStyles?.length
+          ? prev.writingStyles
+          : DEFAULT_WRITING_STYLES),
+        { ...style, id, name: `${style.name} (Copy)` },
+      ],
+    }));
+    return id;
+  };
+
+  const handleUpdateStyle = (
+    id: string,
+    patch: Partial<WritingStylePreset>
+  ) => {
+    setWorkspace((prev) => ({
+      ...prev,
+      writingStyles: (prev.writingStyles?.length
+        ? prev.writingStyles
+        : DEFAULT_WRITING_STYLES
+      ).map((s) => (s.id === id ? { ...s, ...patch } : s)),
+    }));
+  };
+
+  const handleDeleteStyle = (id: string) => {
+    setWorkspace((prev) => {
+      const current = prev.writingStyles?.length
+        ? prev.writingStyles
+        : DEFAULT_WRITING_STYLES;
+      if (current.length <= 1) return prev;
+      const remaining = current.filter((s) => s.id !== id);
+      return {
+        ...prev,
+        writingStyles: remaining,
+        books: prev.books.map((b) =>
+          b.activeStyleId === id ? { ...b, activeStyleId: undefined } : b
+        ),
+      };
+    });
+  };
+
+  const handleUpdateAdultConfig = (patch: Partial<AdultWritingConfig>) => {
+    updateActiveBook((book) => ({
+      ...book,
+      adultConfig: {
+        ...DEFAULT_ADULT_CONFIG,
+        ...(book.adultConfig || {}),
+        ...patch,
+      },
+    }));
+  };
+
+  const handleApplyExplicitStarter = () => {
+    const eroticaPromptId =
+      workspace.systemPrompts.find((p) => p.id === 'prompt-adult-erotica')
+        ?.id || activeBook.activePromptId;
+    const explicitStyleId =
+      writingStyles.find((s) => s.id === 'style-explicit-direct')?.id ||
+      activeBook.activeStyleId;
+    updateActiveBook((book) => ({
+      ...book,
+      activePromptId: eroticaPromptId,
+      activeStyleId: explicitStyleId,
+      adultConfig: {
+        ...DEFAULT_ADULT_CONFIG,
+        ...(book.adultConfig || {}),
+        enabled: true,
+        heatLevel: 'Unfiltered Explicit',
+        vocabularyRegister: 'Direct & Anatomical',
+      },
+    }));
+  };
+
   // Outline actions
   const handleAddBeat = (act: OutlineBeat['act']) => {
     const beat: OutlineBeat = {
@@ -1007,8 +1307,9 @@ export default function App() {
   const topNavItems: Array<{ id: StudioView; label: string }> = [
     { id: 'write', label: 'Manuscript' },
     { id: 'characters', label: 'Characters' },
+    { id: 'locations', label: 'Locations' },
     { id: 'outline', label: 'Outline' },
-    { id: 'prompts', label: 'Prompts' },
+    { id: 'prompts', label: 'Styles' },
     { id: 'export', label: 'Export' },
   ];
 
@@ -1175,11 +1476,15 @@ export default function App() {
           {activeView === 'characters' && (
             <CharacterBibleView
               characters={activeBook.characters}
+              reusableCharacters={reusableCharacters}
+              adultModeEnabled={Boolean(activeBook.adultConfig?.enabled)}
               activeBookSeries={activeSeries}
               allBooks={workspace.books}
               activeBookId={activeBook.id}
               onAddCharacter={handleAddCharacter}
               onImportCharacter={handleImportCharacter}
+              onSaveCharacterToLibrary={handleSaveCharacterToLibrary}
+              onDeleteLibraryCharacter={handleDeleteLibraryCharacter}
               onShareCharacterToSeries={handleShareCharacterToSeries}
               onUpdateCharacter={handleUpdateCharacter}
               onDeleteCharacter={handleDeleteCharacter}
@@ -1191,6 +1496,21 @@ export default function App() {
                   nonce: Date.now(),
                 });
               }}
+            />
+          )}
+
+          {activeView === 'locations' && (
+            <LocationsView
+              locations={activeBook.locations || []}
+              reusableLocations={reusableLocations}
+              allBooks={workspace.books}
+              activeBookId={activeBook.id}
+              onAddLocation={handleAddLocation}
+              onImportLocation={handleImportLocation}
+              onSaveLocationToLibrary={handleSaveLocationToLibrary}
+              onDeleteLibraryLocation={handleDeleteLibraryLocation}
+              onUpdateLocation={handleUpdateLocation}
+              onDeleteLocation={handleDeleteLocation}
             />
           )}
 
@@ -1229,6 +1549,9 @@ export default function App() {
             <PromptLibraryView
               prompts={workspace.systemPrompts}
               activePromptId={activeBook.activePromptId}
+              writingStyles={writingStyles}
+              activeStyleId={activeBook.activeStyleId}
+              adultConfig={activeBook.adultConfig}
               activeBook={activeBook}
               seriesContext={seriesContext}
               onSelectActivePrompt={(promptId) =>
@@ -1241,6 +1564,18 @@ export default function App() {
               onDuplicatePrompt={handleDuplicatePrompt}
               onUpdatePrompt={handleUpdatePrompt}
               onDeletePrompt={handleDeletePrompt}
+              onSelectActiveStyle={(styleId) =>
+                updateActiveBook((book) => ({
+                  ...book,
+                  activeStyleId: styleId,
+                }))
+              }
+              onAddStyle={handleAddStyle}
+              onDuplicateStyle={handleDuplicateStyle}
+              onUpdateStyle={handleUpdateStyle}
+              onDeleteStyle={handleDeleteStyle}
+              onUpdateAdultConfig={handleUpdateAdultConfig}
+              onApplyExplicitStarter={handleApplyExplicitStarter}
             />
           )}
 
@@ -1282,6 +1617,8 @@ export default function App() {
             seriesContext={seriesContext}
             activeChapter={activeChapter}
             prompts={workspace.systemPrompts}
+            writingStyles={writingStyles}
+            activeStyle={activeStyle}
             providers={providers}
             selectedProvider={selectedProvider}
             selectedModel={selectedModel}
@@ -1296,6 +1633,13 @@ export default function App() {
                 activePromptId: promptId,
               }))
             }
+            onSelectStyle={(styleId) =>
+              updateActiveBook((book) => ({
+                ...book,
+                activeStyleId: styleId,
+              }))
+            }
+            onUpdateAdultConfig={handleUpdateAdultConfig}
             onUpdateChatHistory={(messages: ChatMessage[]) =>
               updateActiveBook((book) => ({
                 ...book,

@@ -7,6 +7,7 @@ import {
   Check,
   Copy,
   CornerDownLeft,
+  Flame,
   Loader2,
   Plus,
   RefreshCw,
@@ -16,17 +17,28 @@ import {
   X,
 } from 'lucide-react';
 import type {
+  AdultWritingConfig,
   AIProviderId,
   BookProject,
   Chapter,
   ChatMessage,
+  HeatLevel,
   PlotTwistSuggestion,
   ProviderStatus,
   SeriesContextPayload,
   SystemPromptPreset,
+  WritingStylePreset,
 } from '../types/studio';
+import { DEFAULT_ADULT_CONFIG } from '../data/starterWorkspace';
 
 export type AIPanelTab = 'chat' | 'alternates' | 'twists';
+
+const QUICK_HEAT_LEVELS: HeatLevel[] = [
+  'Closed Door',
+  'Sensual / Slow Burn',
+  'Steamy / Explicit',
+  'Unfiltered Explicit',
+];
 
 interface AICowriterPanelProps {
   authToken: string;
@@ -34,6 +46,8 @@ interface AICowriterPanelProps {
   seriesContext?: SeriesContextPayload | null;
   activeChapter: Chapter;
   prompts: SystemPromptPreset[];
+  writingStyles: WritingStylePreset[];
+  activeStyle: WritingStylePreset | null;
   providers: ProviderStatus[];
   selectedProvider: AIProviderId;
   selectedModel: string;
@@ -43,6 +57,8 @@ interface AICowriterPanelProps {
   onSelectProvider: (provider: AIProviderId) => void;
   onSelectModel: (model: string) => void;
   onSelectPromptPreset: (promptId: string) => void;
+  onSelectStyle: (styleId: string | undefined) => void;
+  onUpdateAdultConfig: (patch: Partial<AdultWritingConfig>) => void;
   onUpdateChatHistory: (messages: ChatMessage[]) => void;
   onInsertAtCursor: (text: string) => void;
   onAppendToChapter: (text: string) => void;
@@ -66,7 +82,7 @@ interface AICowriterPanelProps {
   onClose: () => void;
 }
 
-const ALT_ANGLES = [
+const STANDARD_ALT_ANGLES = [
   {
     id: 'stakes',
     label: 'Raise the Stakes',
@@ -93,12 +109,41 @@ const ALT_ANGLES = [
   },
 ];
 
+const ADULT_ALT_ANGLES = [
+  {
+    id: 'escalate-heat',
+    label: 'Escalate Explicit Heat',
+    instruction:
+      'Rewrite this scene with heightened explicit erotic intensity, direct sensory and anatomical clarity, unmistakable physical choreography, and vocalized chemistry honoring every active character sheet and hard limit.',
+  },
+  {
+    id: 'deepen-foreplay',
+    label: 'Deepen Foreplay & Tension',
+    instruction:
+      'Slow down the buildup in this scene—linger on anticipation, breath, eye contact, hands, teasing resistance, and micro-escalations before crossing the threshold.',
+  },
+  {
+    id: 'partner-pov',
+    label: 'Shift POV (Partner’s Eyes)',
+    instruction:
+      'Rewrite this intimate scene from the other partner’s close point of view, highlighting what they notice, crave, and feel physically based on their character sheet and dynamics.',
+  },
+  {
+    id: 'power-dynamic',
+    label: 'Heighten Power Dynamic',
+    instruction:
+      'Rewrite this scene amplifying the characters’ intimate power exchange, verbal cues, setting privacy stakes, and emotional push-and-pull.',
+  },
+];
+
 export const AICowriterPanel: React.FC<AICowriterPanelProps> = ({
   authToken,
   book,
   seriesContext,
   activeChapter,
   prompts,
+  writingStyles,
+  activeStyle,
   providers,
   selectedProvider,
   selectedModel,
@@ -108,6 +153,8 @@ export const AICowriterPanel: React.FC<AICowriterPanelProps> = ({
   onSelectProvider,
   onSelectModel,
   onSelectPromptPreset,
+  onSelectStyle,
+  onUpdateAdultConfig,
   onUpdateChatHistory,
   onInsertAtCursor,
   onAppendToChapter,
@@ -120,8 +167,18 @@ export const AICowriterPanel: React.FC<AICowriterPanelProps> = ({
 }) => {
   const [includeChapter, setIncludeChapter] = useState(true);
   const [includeCharacters, setIncludeCharacters] = useState(true);
+  const [includeLocations, setIncludeLocations] = useState(true);
+  const [includeStyle, setIncludeStyle] = useState(true);
   const [includeOutline, setIncludeOutline] = useState(true);
   const [includeSeries, setIncludeSeries] = useState(true);
+
+  const effectiveAdult: AdultWritingConfig = {
+    ...DEFAULT_ADULT_CONFIG,
+    ...(book.adultConfig || {}),
+  };
+  const altAngles = effectiveAdult.enabled
+    ? ADULT_ALT_ANGLES
+    : STANDARD_ALT_ANGLES;
 
   // Chat state
   const [chatInput, setChatInput] = useState('');
@@ -131,7 +188,9 @@ export const AICowriterPanel: React.FC<AICowriterPanelProps> = ({
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   // Alternative Scene state
-  const [selectedAngleId, setSelectedAngleId] = useState<string>(ALT_ANGLES[0].id);
+  const [selectedAngleId, setSelectedAngleId] = useState<string>(
+    altAngles[0].id
+  );
   const [customAngleNote, setCustomAngleNote] = useState('');
   const [altDraftText, setAltDraftText] = useState('');
   const [altGenerating, setAltGenerating] = useState(false);
@@ -195,8 +254,11 @@ export const AICowriterPanel: React.FC<AICowriterPanelProps> = ({
         systemPrompt: activePromptPreset?.content || '',
         book,
         seriesContext: seriesContext && includeSeries ? seriesContext : null,
+        writingStyle: includeStyle ? activeStyle : null,
         includeChapter,
         includeCharacters,
+        includeLocations,
+        includeStyle,
         includeOutline,
         includeSeries: Boolean(seriesContext && includeSeries),
         messages,
@@ -300,7 +362,8 @@ export const AICowriterPanel: React.FC<AICowriterPanelProps> = ({
     setAltDraftText('');
     setAltGenerating(true);
 
-    const preset = ALT_ANGLES.find((a) => a.id === selectedAngleId);
+    const preset =
+      altAngles.find((a) => a.id === selectedAngleId) || altAngles[0];
     const directive = [
       preset?.instruction || '',
       customAngleNote.trim()
@@ -345,6 +408,7 @@ export const AICowriterPanel: React.FC<AICowriterPanelProps> = ({
           model: selectedModel,
           book,
           seriesContext: seriesContext && includeSeries ? seriesContext : null,
+          writingStyle: includeStyle ? activeStyle : null,
           focusPrompt: twistFocus.trim(),
           systemPrompt: activePromptPreset?.content || '',
         }),
@@ -374,7 +438,21 @@ export const AICowriterPanel: React.FC<AICowriterPanelProps> = ({
   };
 
   const selectedAngleLabel =
-    ALT_ANGLES.find((a) => a.id === selectedAngleId)?.label || 'Custom Angle';
+    altAngles.find((a) => a.id === selectedAngleId)?.label ||
+    altAngles[0]?.label ||
+    'Custom Angle';
+
+  const chatStarters = effectiveAdult.enabled
+    ? [
+        'Continue the scene, escalating the physical tension and slow-burn foreplay while staying true to both characters’ sensory cues.',
+        'Draft an explicit continuation of this beat with clear physical choreography, direct anatomical clarity, and authentic vocalization.',
+        'Deepen the dialogue and intimate power dynamic here, using the active location’s lighting, textures, and privacy stakes.',
+      ]
+    : [
+        'Continue the current scene for two paragraphs, deepening the sensory tension.',
+        'Tighten the dialogue in this chapter so each character’s voice is distinct.',
+        'Spot any continuity gaps between this chapter, the Character Sheets, and Locations.',
+      ];
 
   return (
     <aside className="w-[410px] max-w-full shrink-0 h-full flex flex-col bg-white dark:bg-[#141417] border-l border-zinc-200/80 dark:border-zinc-800/80">
@@ -423,24 +501,78 @@ export const AICowriterPanel: React.FC<AICowriterPanelProps> = ({
           </select>
         </div>
 
-        {/* Active System Prompt + Context Toggles */}
+        {/* Active System Prompt + Writing Style + Adult Mode + Context Toggles */}
         <div className="space-y-2">
-          <select
-            value={book.activePromptId}
-            onChange={(e) => onSelectPromptPreset(e.target.value)}
-            aria-label="Active System Prompt"
-            className="w-full px-2.5 py-1.5 text-xs rounded-lg bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-zinc-700 dark:text-zinc-300 focus:outline-none"
-          >
-            {prompts.map((preset) => (
-              <option key={preset.id} value={preset.id}>
-                Prompt: {preset.name}
-              </option>
-            ))}
-          </select>
+          <div className="grid grid-cols-2 gap-2">
+            <select
+              value={book.activePromptId}
+              onChange={(e) => onSelectPromptPreset(e.target.value)}
+              aria-label="Active System Prompt"
+              className="w-full px-2.5 py-1.5 text-xs rounded-lg bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-zinc-700 dark:text-zinc-300 focus:outline-none"
+            >
+              {prompts.map((preset) => (
+                <option key={preset.id} value={preset.id}>
+                  Prompt: {preset.name}
+                </option>
+              ))}
+            </select>
 
-          <div className="flex items-center justify-between text-[11px] text-zinc-500 dark:text-zinc-400">
+            <select
+              value={book.activeStyleId || ''}
+              onChange={(e) => onSelectStyle(e.target.value || undefined)}
+              aria-label="Active Writing Style"
+              className="w-full px-2.5 py-1.5 text-xs rounded-lg bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-zinc-700 dark:text-zinc-300 focus:outline-none"
+            >
+              <option value="">Style: None</option>
+              {writingStyles.map((style) => (
+                <option key={style.id} value={style.id}>
+                  Style: {style.name}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() =>
+                onUpdateAdultConfig({ enabled: !effectiveAdult.enabled })
+              }
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium border transition-colors whitespace-nowrap shrink-0 ${
+                effectiveAdult.enabled
+                  ? 'border-blue-600/35 bg-blue-600/10 text-blue-700 dark:text-blue-300'
+                  : 'border-zinc-200 dark:border-zinc-800 text-zinc-500 dark:text-zinc-400 hover:text-zinc-800 dark:hover:text-zinc-200'
+              }`}
+            >
+              <Flame className="w-3 h-3" />
+              <span>
+                {effectiveAdult.enabled ? 'Adult Mode: On' : 'Adult Mode: Off'}
+              </span>
+            </button>
+
+            {effectiveAdult.enabled && (
+              <select
+                value={effectiveAdult.heatLevel}
+                onChange={(e) =>
+                  onUpdateAdultConfig({
+                    heatLevel: e.target.value as HeatLevel,
+                  })
+                }
+                aria-label="Heat Level"
+                className="flex-1 min-w-0 px-2 py-1 text-[11px] rounded-md bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-zinc-700 dark:text-zinc-300 focus:outline-none"
+              >
+                {QUICK_HEAT_LEVELS.map((lvl) => (
+                  <option key={lvl} value={lvl}>
+                    {lvl}
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] text-zinc-500 dark:text-zinc-400">
             <span>Context:</span>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
                 onClick={() => setIncludeChapter((v) => !v)}
@@ -462,7 +594,31 @@ export const AICowriterPanel: React.FC<AICowriterPanelProps> = ({
                     : 'text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-300'
                 }`}
               >
-                Characters
+                Chars
+              </button>
+              <span aria-hidden="true">·</span>
+              <button
+                type="button"
+                onClick={() => setIncludeLocations((v) => !v)}
+                className={`transition-colors ${
+                  includeLocations
+                    ? 'text-blue-600 dark:text-blue-400 font-medium'
+                    : 'text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-300'
+                }`}
+              >
+                Locations
+              </button>
+              <span aria-hidden="true">·</span>
+              <button
+                type="button"
+                onClick={() => setIncludeStyle((v) => !v)}
+                className={`transition-colors ${
+                  includeStyle
+                    ? 'text-blue-600 dark:text-blue-400 font-medium'
+                    : 'text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-300'
+                }`}
+              >
+                Style
               </button>
               <span aria-hidden="true">·</span>
               <button
@@ -545,15 +701,15 @@ export const AICowriterPanel: React.FC<AICowriterPanelProps> = ({
             {book.chatHistory.length === 0 && !streamingText ? (
               <div className="py-10 px-2 space-y-4">
                 <p className="text-xs text-zinc-500 dark:text-zinc-400 leading-relaxed">
-                  Your active chapter, selected character bibles, and story
-                  outline are automatically grounded in every message.
+                  Your active chapter, character sheets, locations, writing
+                  style
+                  {effectiveAdult.enabled
+                    ? `, and ${effectiveAdult.heatLevel} adult craft profile`
+                    : ''}{' '}
+                  are automatically grounded in every message.
                 </p>
                 <div className="space-y-2">
-                  {[
-                    'Continue the current scene for two paragraphs, deepening the sensory tension.',
-                    'Tighten the dialogue in this chapter so each character’s voice is distinct.',
-                    'Spot any continuity gaps between this chapter and the Character Bible.',
-                  ].map((starter) => (
+                  {chatStarters.map((starter) => (
                     <button
                       key={starter}
                       type="button"
@@ -723,20 +879,26 @@ export const AICowriterPanel: React.FC<AICowriterPanelProps> = ({
           </div>
 
           <div className="grid grid-cols-2 gap-2">
-            {ALT_ANGLES.map((angle) => (
-              <button
-                key={angle.id}
-                type="button"
-                onClick={() => setSelectedAngleId(angle.id)}
-                className={`px-3 py-2 rounded-lg text-left text-xs font-medium border transition-colors ${
-                  selectedAngleId === angle.id
-                    ? 'border-blue-600/40 bg-blue-600/10 text-blue-700 dark:text-blue-300'
-                    : 'border-zinc-200 dark:border-zinc-800 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-50 dark:hover:bg-zinc-800/50'
-                }`}
-              >
-                {angle.label}
-              </button>
-            ))}
+            {altAngles.map((angle) => {
+              const isSelected =
+                selectedAngleId === angle.id ||
+                (!altAngles.some((a) => a.id === selectedAngleId) &&
+                  angle.id === altAngles[0].id);
+              return (
+                <button
+                  key={angle.id}
+                  type="button"
+                  onClick={() => setSelectedAngleId(angle.id)}
+                  className={`px-3 py-2 rounded-lg text-left text-xs font-medium border transition-colors ${
+                    isSelected
+                      ? 'border-blue-600/40 bg-blue-600/10 text-blue-700 dark:text-blue-300'
+                      : 'border-zinc-200 dark:border-zinc-800 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-50 dark:hover:bg-zinc-800/50'
+                  }`}
+                >
+                  {angle.label}
+                </button>
+              );
+            })}
           </div>
 
           <div className="space-y-1.5">

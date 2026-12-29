@@ -7,6 +7,7 @@ export type TensionLevel = 'Calm' | 'Rising' | 'High' | 'Climax';
 export type StudioView =
   | 'write'
   | 'characters'
+  | 'locations'
   | 'outline'
   | 'prompts'
   | 'export'
@@ -53,12 +54,81 @@ export interface CharacterProfile {
   name: string;
   role: string;
   archetype: string;
+  ageAndBuild?: string;
   appearanceAndVoice: string;
   motivation: string;
   flawOrWound: string;
   relationships: string;
+  chemistryAndDynamics?: string;
+  sensoryCuesAndKinks?: string;
+  boundariesAndLimits?: string;
   arc: CharacterArc;
   includeInContext: boolean;
+}
+
+export type LocationCategory =
+  | 'Suite / Bedroom'
+  | 'Interior'
+  | 'Semi-Private / Public'
+  | 'Outdoor / Estate'
+  | 'Speculative / Other';
+
+export interface SettingLocation {
+  id: string;
+  sharedSourceId?: string;
+  name: string;
+  category: LocationCategory;
+  atmosphereAndMood: string;
+  lightingAndColor: string;
+  sensoryDetails: string;
+  privacyAndStakes: string;
+  keyPropsAndLayout: string;
+  includeInContext: boolean;
+}
+
+export interface WritingStylePreset {
+  id: string;
+  name: string;
+  genreTag: string;
+  description: string;
+  proseCadence: string;
+  sensoryEmphasis: string;
+  dialogueStyle: string;
+  pacingNotes: string;
+  avoidances: string;
+  exampleExcerpt: string;
+}
+
+export type HeatLevel =
+  | 'Closed Door'
+  | 'Sensual / Slow Burn'
+  | 'Steamy / Explicit'
+  | 'Unfiltered Explicit';
+
+export type ExplicitVocabularyRegister =
+  | 'Lyrical / Evocative'
+  | 'Direct & Anatomical'
+  | 'Raw / Vernacular';
+
+export type EroticaPacingFocus =
+  | 'Slow Tension & Foreplay'
+  | 'Balanced Build & Release'
+  | 'Immediate High Heat';
+
+export type NarrativePovStyle =
+  | 'Close Third'
+  | 'First Person'
+  | 'Dual / Alternating POV'
+  | 'Second Person';
+
+export interface AdultWritingConfig {
+  enabled: boolean;
+  heatLevel: HeatLevel;
+  vocabularyRegister: ExplicitVocabularyRegister;
+  pacingFocus: EroticaPacingFocus;
+  povStyle: NarrativePovStyle;
+  themesAndTropes: string;
+  hardLimits: string;
 }
 
 export type ContinuityCategory =
@@ -155,9 +225,12 @@ export interface BookProject {
   metadata: BookMetadata;
   chapters: Chapter[];
   characters: CharacterProfile[];
+  locations?: SettingLocation[];
   outline: OutlineBeat[];
   activeChapterId: string;
   activePromptId: string;
+  activeStyleId?: string;
+  adultConfig?: AdultWritingConfig;
   chatHistory: ChatMessage[];
   savedTwists: PlotTwistSuggestion[];
   updatedAt: string;
@@ -168,6 +241,9 @@ export interface WorkspaceData {
   series: StorySeries[];
   activeBookId: string;
   systemPrompts: SystemPromptPreset[];
+  writingStyles?: WritingStylePreset[];
+  reusableCharacters?: CharacterProfile[];
+  reusableLocations?: SettingLocation[];
 }
 
 export interface ProviderStatus {

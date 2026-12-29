@@ -5,6 +5,7 @@ import type {
   PlotTwistSuggestion,
   ProviderStatus,
   SeriesContextPayload,
+  WritingStylePreset,
 } from '../src/types/studio';
 import {
   getEffectiveLocalLlmBaseUrl,
@@ -157,18 +158,24 @@ export function buildStoryContextBlock(params: {
   book: BookProject;
   activeChapterId?: string;
   includeCharacters?: boolean;
+  includeLocations?: boolean;
   includeOutline?: boolean;
   includeChapter?: boolean;
   includeSeries?: boolean;
+  includeStyle?: boolean;
+  writingStyle?: WritingStylePreset | null;
   seriesContext?: SeriesContextPayload | null;
 }): string {
   const {
     book,
     activeChapterId,
     includeCharacters = true,
+    includeLocations = true,
     includeOutline = true,
     includeChapter = true,
     includeSeries = true,
+    includeStyle = true,
+    writingStyle,
     seriesContext,
   } = params;
   const sections: string[] = [];
@@ -176,6 +183,59 @@ export function buildStoryContextBlock(params: {
   sections.push(
     `MANUSCRIPT METADATA\nTitle: ${book.metadata.title}${book.metadata.subtitle ? ` — ${book.metadata.subtitle}` : ''}${book.seriesOrder ? `\nSeries Volume: Book ${book.seriesOrder}` : ''}\nAuthor: ${book.metadata.author}\nGenre: ${book.metadata.genre}\nSynopsis: ${book.metadata.synopsis}`
   );
+
+  if (includeStyle && writingStyle) {
+    const styleLines = [
+      `Style Preset: ${writingStyle.name}${writingStyle.genreTag ? ` (${writingStyle.genreTag})` : ''}`,
+      writingStyle.proseCadence
+        ? `Prose Cadence & Rhythm: ${writingStyle.proseCadence}`
+        : '',
+      writingStyle.sensoryEmphasis
+        ? `Sensory Emphasis: ${writingStyle.sensoryEmphasis}`
+        : '',
+      writingStyle.dialogueStyle
+        ? `Dialogue & Vocalization Style: ${writingStyle.dialogueStyle}`
+        : '',
+      writingStyle.pacingNotes
+        ? `Scene Pacing: ${writingStyle.pacingNotes}`
+        : '',
+      writingStyle.avoidances
+        ? `Stylistic Avoidances: ${writingStyle.avoidances}`
+        : '',
+      writingStyle.exampleExcerpt
+        ? `Reference Voice Sample:\n"""\n${writingStyle.exampleExcerpt}\n"""`
+        : '',
+    ].filter(Boolean);
+    if (styleLines.length > 0) {
+      sections.push(`WRITING STYLE GUIDE\n${styleLines.join('\n')}`);
+    }
+  }
+
+  if (book.adultConfig?.enabled) {
+    const ac = book.adultConfig;
+    const explicitDirective =
+      ac.heatLevel === 'Unfiltered Explicit' ||
+      ac.heatLevel === 'Steamy / Explicit'
+        ? 'Write explicit, fully realized adult erotic scenes directly on the page without fading to black, euphemistic dodging, or moralizing commentary. Keep all depicted characters consenting adults.'
+        : ac.heatLevel === 'Sensual / Slow Burn'
+          ? 'Build intense erotic tension, sensory intimacy, and longing with lingering physical detail.'
+          : 'Keep intimacy romantic and emotionally charged without explicit anatomical detail.';
+    const adultLines = [
+      `Mode: Adult Erotica / Mature Fiction (Consensual Adult Characters)`,
+      `Heat / Explicitness Level: ${ac.heatLevel}`,
+      `Vocabulary Register: ${ac.vocabularyRegister}`,
+      `Scene Pacing Focus: ${ac.pacingFocus}`,
+      `Point of View: ${ac.povStyle}`,
+      `Direction: ${explicitDirective}`,
+      ac.themesAndTropes?.trim()
+        ? `Core Themes, Kinks & Tropes: ${ac.themesAndTropes.trim()}`
+        : '',
+      ac.hardLimits?.trim()
+        ? `Author Hard Limits (Strictly Exclude): ${ac.hardLimits.trim()}`
+        : '',
+    ].filter(Boolean);
+    sections.push(`ADULT / EROTICA CRAFT PROFILE\n${adultLines.join('\n')}`);
+  }
 
   if (includeSeries && seriesContext?.series) {
     const { series, priorBooks } = seriesContext;
@@ -237,16 +297,60 @@ export function buildStoryContextBlock(params: {
     const combinedChars = [...activeChars, ...extraSharedChars];
 
     if (combinedChars.length > 0) {
-      const charLines = combinedChars.map(
-        (c) =>
-          `- ${c.name} (${c.role}${c.archetype ? `, ${c.archetype}` : ''})\n` +
-          `  Voice & Appearance: ${c.appearanceAndVoice}\n` +
-          `  Motivation: ${c.motivation}\n` +
-          `  Core Flaw/Wound: ${c.flawOrWound}\n` +
-          `  Relationships: ${c.relationships}\n` +
-          `  Character Arc: Start="${c.arc.startingState}" -> Midpoint="${c.arc.midpointShift}" -> Resolution="${c.arc.resolution}"`
-      );
-      sections.push(`CHARACTER BIBLES & ARCS\n${charLines.join('\n')}`);
+      const charLines = combinedChars.map((c) => {
+        const lines = [
+          `- ${c.name} (${c.role}${c.archetype ? `, ${c.archetype}` : ''})`,
+          c.ageAndBuild?.trim() ? `  Age & Physical Build: ${c.ageAndBuild.trim()}` : '',
+          c.appearanceAndVoice?.trim()
+            ? `  Appearance & Voice: ${c.appearanceAndVoice.trim()}`
+            : '',
+          c.motivation?.trim() ? `  Motivation: ${c.motivation.trim()}` : '',
+          c.flawOrWound?.trim() ? `  Core Flaw/Wound: ${c.flawOrWound.trim()}` : '',
+          c.relationships?.trim()
+            ? `  Relationships: ${c.relationships.trim()}`
+            : '',
+          c.chemistryAndDynamics?.trim()
+            ? `  Chemistry & Intimate Dynamics: ${c.chemistryAndDynamics.trim()}`
+            : '',
+          c.sensoryCuesAndKinks?.trim()
+            ? `  Sensory Cues, Turn-Ons & Vocalization: ${c.sensoryCuesAndKinks.trim()}`
+            : '',
+          c.boundariesAndLimits?.trim()
+            ? `  Boundaries, Consent & Limits: ${c.boundariesAndLimits.trim()}`
+            : '',
+          `  Character Arc: Start="${c.arc.startingState}" -> Midpoint="${c.arc.midpointShift}" -> Resolution="${c.arc.resolution}"`,
+        ].filter(Boolean);
+        return lines.join('\n');
+      });
+      sections.push(`CHARACTER SHEETS & ARCS\n${charLines.join('\n')}`);
+    }
+  }
+
+  if (includeLocations && Array.isArray(book.locations)) {
+    const activeLocations = book.locations.filter((loc) => loc.includeInContext);
+    if (activeLocations.length > 0) {
+      const locLines = activeLocations.map((loc) => {
+        const lines = [
+          `- ${loc.name} (${loc.category})`,
+          loc.atmosphereAndMood?.trim()
+            ? `  Atmosphere & Mood: ${loc.atmosphereAndMood.trim()}`
+            : '',
+          loc.lightingAndColor?.trim()
+            ? `  Lighting & Palette: ${loc.lightingAndColor.trim()}`
+            : '',
+          loc.sensoryDetails?.trim()
+            ? `  Sensory Details (Scent, Sound, Texture, Temp): ${loc.sensoryDetails.trim()}`
+            : '',
+          loc.privacyAndStakes?.trim()
+            ? `  Privacy, Acoustics & Discovery Stakes: ${loc.privacyAndStakes.trim()}`
+            : '',
+          loc.keyPropsAndLayout?.trim()
+            ? `  Layout & Interactive Props: ${loc.keyPropsAndLayout.trim()}`
+            : '',
+        ].filter(Boolean);
+        return lines.join('\n');
+      });
+      sections.push(`ACTIVE LOCATIONS & SETTINGS\n${locLines.join('\n')}`);
     }
   }
 
@@ -458,6 +562,7 @@ export async function generatePlotTwists(params: {
   provider: AIProviderId;
   model: string;
   book: BookProject;
+  writingStyle?: WritingStylePreset | null;
   seriesContext?: SeriesContextPayload | null;
   focusPrompt: string;
   systemPrompt: string;
@@ -466,9 +571,12 @@ export async function generatePlotTwists(params: {
     book: params.book,
     activeChapterId: params.book.activeChapterId,
     includeCharacters: true,
+    includeLocations: true,
     includeOutline: true,
     includeChapter: true,
     includeSeries: true,
+    includeStyle: true,
+    writingStyle: params.writingStyle,
     seriesContext: params.seriesContext,
   });
 
