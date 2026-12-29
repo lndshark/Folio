@@ -5,6 +5,7 @@ import {
   BookOpen,
   ChevronDown,
   Download,
+  Feather,
   FileText,
   GitBranch,
   Layers,
@@ -34,6 +35,7 @@ interface SidebarProps {
   activeView: StudioView;
   darkMode: boolean;
   configuredProvidersCount: number;
+  freestyleCount?: number;
   onOpenLibrary: () => void;
   onOpenSeriesHub?: (seriesId: string) => void;
   onSelectBook: (bookId: string) => void;
@@ -55,6 +57,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   activeView,
   darkMode,
   configuredProvidersCount,
+  freestyleCount = 0,
   onOpenLibrary,
   onOpenSeriesHub,
   onSelectBook,
@@ -92,6 +95,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
       label: 'Manuscript',
       icon: <FileText className="w-4 h-4" />,
       meta: `${activeBook.chapters.length}`,
+    },
+    {
+      id: 'freestyle',
+      label: 'Freestyle Mode',
+      icon: <Feather className="w-4 h-4" />,
+      meta: freestyleCount > 0 ? `${freestyleCount}` : undefined,
     },
     {
       id: 'characters',

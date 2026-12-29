@@ -3,8 +3,10 @@ import express from 'express';
 import fs from 'fs';
 import path from 'path';
 import {
+  buildFreestyleSystemPrompt,
   buildStoryContextBlock,
   generatePlotTwists,
+  generateSensoryVocabulary,
   getProvidersStatus,
   streamAIResponse,
 } from './server/ai';
@@ -40,11 +42,15 @@ import {
 } from './server/settings';
 import { createStarterWorkspace } from './src/data/starterWorkspace';
 import type {
+  AdultWritingConfig,
   AIProviderId,
   BookProject,
+  CharacterProfile,
   ExportOptions,
+  FreestylePaceLength,
   LocalLlmPresetId,
   SeriesContextPayload,
+  SettingLocation,
   UserRole,
   WorkspaceData,
   WritingStylePreset,
@@ -593,6 +599,168 @@ async function startServer() {
             ? err.message
             : 'Failed to generate plot twists.',
       });
+    }
+  });
+
+  app.post('/api/ai/sensory', requireAuth, async (req, res) => {
+    try {
+      const body = req.body as {
+        provider?: AIProviderId;
+        model?: string;
+        book?: BookProject;
+        writingStyle?: WritingStylePreset | null;
+        seriesContext?: SeriesContextPayload | null;
+        senseFilter?: 'All' | 'Touch' | 'Scent' | 'Temperature';
+        intensityFilter?: 'Auto' | 'Subtle' | 'Visceral' | 'Explicit';
+        focusPrompt?: string;
+        systemPrompt?: string;
+      };
+
+      if (!body?.provider || !ALLOWED_PROVIDERS.has(body.provider)) {
+        res.status(400).json({ error: 'Invalid AI provider specified.' });
+        return;
+      }
+      if (!body.book) {
+        res.status(400).json({ error: 'Book project context is required.' });
+        return;
+      }
+
+      const senseFilter =
+        body.senseFilter === 'Touch' ||
+        body.senseFilter === 'Scent' ||
+        body.senseFilter === 'Temperature'
+          ? body.senseFilter
+          : 'All';
+
+      const intensityFilter =
+        body.intensityFilter === 'Subtle' ||
+        body.intensityFilter === 'Visceral' ||
+        body.intensityFilter === 'Explicit'
+          ? body.intensityFilter
+          : 'Auto';
+
+      const items = await generateSensoryVocabulary({
+        provider: body.provider,
+        model: String(body.model || ''),
+        book: body.book,
+        writingStyle: body.writingStyle,
+        seriesContext: body.seriesContext,
+        senseFilter,
+        intensityFilter,
+        focusPrompt: String(body.focusPrompt || '').slice(0, 400),
+        systemPrompt:
+          body.systemPrompt?.trim() ||
+          'You are a sensory prose specialist generating evocative touch, scent, and temperature details.',
+      });
+
+      res.json({ items });
+    } catch (err) {
+      res.status(500).json({
+        error:
+          err instanceof Error
+            ? err.message
+            : 'Failed to generate sensory vocabulary.',
+      });
+    }
+  });
+
+  app.post('/api/ai/freestyle/stream', requireAuth, async (req, res) => {
+    const body = req.body as {
+      provider?: AIProviderId;
+      model?: string;
+      systemPrompt?: string;
+      title?: string;
+      premise?: string;
+      paceLength?: FreestylePaceLength;
+      characters?: CharacterProfile[];
+      locations?: SettingLocation[];
+      writingStyle?: WritingStylePreset | null;
+      adultConfig?: AdultWritingConfig | null;
+      storySoFar?: string;
+      direction?: string;
+    };
+
+    if (!body?.provider || !ALLOWED_PROVIDERS.has(body.provider)) {
+      res.status(400).json({ error: 'Invalid AI provider specified.' });
+      return;
+    }
+
+    const paceLength: FreestylePaceLength =
+      body.paceLength === 'Short Beat (~150w)' ||
+      body.paceLength === 'Extended Chapter (~700w)'
+        ? body.paceLength
+        : 'Standard Scene (~350w)';
+
+    const fullSystemPrompt = buildFreestyleSystemPrompt({
+      baseSystemPrompt: String(body.systemPrompt || ''),
+      title: String(body.title || ''),
+      premise: String(body.premise || ''),
+      paceLength,
+      characters: Array.isArray(body.characters) ? body.characters : [],
+      locations: Array.isArray(body.locations) ? body.locations : [],
+      writingStyle: body.writingStyle,
+      adultConfig: body.adultConfig,
+    });
+
+    const storySoFar = typeof body.storySoFar === 'string' ? body.storySoFar.trim() : '';
+    const trimmedStory =
+      storySoFar.length > 14000
+        ? `...[earlier portion omitted for brevity]\n\n${storySoFar.slice(-14000)}`
+        : storySoFar;
+
+    const userDirection =
+      typeof body.direction === 'string' && body.direction.trim().length > 0
+        ? body.direction.trim()
+        : trimmedStory
+          ? 'Continue the story organically from where the last sentence left off, taking the creative lead and deepening tension, chemistry, and sensory atmosphere.'
+          : 'Open the story with an immediate, immersive first scene introducing the selected characters and setting.';
+
+    const messages: Array<{ role: 'user' | 'assistant'; content: string }> = [];
+    if (trimmedStory) {
+      messages.push({
+        role: 'user',
+        content: 'Begin the story.',
+      });
+      messages.push({
+        role: 'assistant',
+        content: trimmedStory,
+      });
+    }
+    messages.push({
+      role: 'user',
+      content: `NEXT DIRECTION:\n${userDirection}\n\nWrite the next continuous segment of the story now (prose only, no commentary).`,
+    });
+
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.flushHeaders?.();
+
+    const sendEvent = (payload: Record<string, unknown>) => {
+      res.write(`data: ${JSON.stringify(payload)}\n\n`);
+    };
+
+    try {
+      await streamAIResponse({
+        provider: body.provider,
+        model: String(body.model || ''),
+        systemPrompt: fullSystemPrompt,
+        messages,
+        onDelta: (chunk) => {
+          sendEvent({ type: 'delta', text: chunk });
+        },
+      });
+      sendEvent({ type: 'done' });
+    } catch (err) {
+      sendEvent({
+        type: 'error',
+        error:
+          err instanceof Error
+            ? err.message
+            : 'Freestyle generation failed unexpectedly.',
+      });
+    } finally {
+      res.end();
     }
   });
 

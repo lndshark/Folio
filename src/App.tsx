@@ -4,6 +4,7 @@ import { AICowriterPanel, type AIPanelTab } from './components/AICowriterPanel';
 import { AuthScreen } from './components/AuthScreen';
 import { CharacterBibleView } from './components/CharacterBibleView';
 import { ExportStudioView } from './components/ExportStudioView';
+import { FreestyleView } from './components/FreestyleView';
 import { LibraryView } from './components/LibraryView';
 import { LocationsView } from './components/LocationsView';
 import { MarkdownEditor } from './components/MarkdownEditor';
@@ -28,6 +29,7 @@ import type {
   Chapter,
   CharacterProfile,
   ChatMessage,
+  FreestyleSession,
   OutlineBeat,
   PlotTwistSuggestion,
   ProviderStatus,
@@ -96,6 +98,7 @@ export default function App() {
     null
   );
   const [activeView, setActiveView] = useState<StudioView>('write');
+  const [activeFreestyleId, setActiveFreestyleId] = useState<string>('');
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [aiOpen, setAiOpen] = useState(true);
   const [focusMode, setFocusMode] = useState(false);
@@ -234,6 +237,9 @@ export default function App() {
               reusableLocations: Array.isArray(data.reusableLocations)
                 ? data.reusableLocations
                 : DEFAULT_REUSABLE_LOCATIONS,
+              freestyleSessions: Array.isArray(data.freestyleSessions)
+                ? data.freestyleSessions
+                : [],
             });
           }
         }
@@ -365,6 +371,54 @@ export default function App() {
   const activeSeries = activeBook.seriesId
     ? seriesList.find((s) => s.id === activeBook.seriesId) || null
     : null;
+
+  const createDefaultFreestyleSession = (): FreestyleSession => ({
+    id: `freestyle-${Date.now()}`,
+    title: 'Untitled Freestyle Story',
+    premise: '',
+    selectedCharacterIds: reusableCharacters.slice(0, 2).map((c) => c.id),
+    selectedLocationIds: reusableLocations.slice(0, 1).map((l) => l.id),
+    styleId: activeBook.activeStyleId || writingStyles[0]?.id,
+    promptId: activeBook.activePromptId || workspace.systemPrompts[0]?.id || '',
+    adultConfig: {
+      ...DEFAULT_ADULT_CONFIG,
+      ...(activeBook.adultConfig || {}),
+    },
+    paceLength: 'Standard Scene (~350w)',
+    turns: [],
+    updatedAt: new Date().toISOString(),
+  });
+
+  const freestyleSessions: FreestyleSession[] =
+    workspace.freestyleSessions && workspace.freestyleSessions.length > 0
+      ? workspace.freestyleSessions
+      : [
+          {
+            id: 'freestyle-default',
+            title: 'Untitled Freestyle Story',
+            premise: '',
+            selectedCharacterIds: reusableCharacters
+              .slice(0, 2)
+              .map((c) => c.id),
+            selectedLocationIds: reusableLocations
+              .slice(0, 1)
+              .map((l) => l.id),
+            styleId: activeBook.activeStyleId || writingStyles[0]?.id,
+            promptId:
+              activeBook.activePromptId || workspace.systemPrompts[0]?.id || '',
+            adultConfig: {
+              ...DEFAULT_ADULT_CONFIG,
+              ...(activeBook.adultConfig || {}),
+            },
+            paceLength: 'Standard Scene (~350w)',
+            turns: [],
+            updatedAt: activeBook.updatedAt,
+          },
+        ];
+
+  const effectiveFreestyleId =
+    freestyleSessions.find((s) => s.id === activeFreestyleId)?.id ||
+    freestyleSessions[0].id;
 
   const seriesContext: SeriesContextPayload | null = activeSeries
     ? {
@@ -1187,6 +1241,131 @@ export default function App() {
     }));
   };
 
+  // Freestyle Mode actions
+  const handleCreateFreestyleSession = (): string => {
+    const fresh = createDefaultFreestyleSession();
+    setWorkspace((prev) => ({
+      ...prev,
+      freestyleSessions: [fresh, ...(prev.freestyleSessions || [])],
+    }));
+    setActiveFreestyleId(fresh.id);
+    return fresh.id;
+  };
+
+  const handleUpdateFreestyleSession = (
+    sessionId: string,
+    patch: Partial<FreestyleSession>
+  ) => {
+    setWorkspace((prev) => {
+      const existing =
+        prev.freestyleSessions && prev.freestyleSessions.length > 0
+          ? prev.freestyleSessions
+          : freestyleSessions;
+      const found = existing.some((s) => s.id === sessionId);
+      const updated = found
+        ? existing.map((s) =>
+            s.id === sessionId
+              ? { ...s, ...patch, updatedAt: new Date().toISOString() }
+              : s
+          )
+        : [
+            {
+              ...freestyleSessions[0],
+              ...patch,
+              id: sessionId,
+              updatedAt: new Date().toISOString(),
+            },
+            ...existing,
+          ];
+      return {
+        ...prev,
+        freestyleSessions: updated,
+      };
+    });
+  };
+
+  const handleDeleteFreestyleSession = (sessionId: string) => {
+    setWorkspace((prev) => {
+      const current = prev.freestyleSessions || [];
+      if (current.length <= 1) return prev;
+      const remaining = current.filter((s) => s.id !== sessionId);
+      if (activeFreestyleId === sessionId) {
+        setActiveFreestyleId(remaining[0]?.id || '');
+      }
+      return {
+        ...prev,
+        freestyleSessions: remaining,
+      };
+    });
+  };
+
+  const handlePromoteFreestyleToManuscript = (params: {
+    session: FreestyleSession;
+    characters: CharacterProfile[];
+    locations: SettingLocation[];
+  }) => {
+    const now = new Date().toISOString();
+    const firstChapterId = `ch-${Date.now()}`;
+    const combinedProse = params.session.turns
+      .map((t) => t.prose.trim())
+      .filter(Boolean)
+      .join('\n\n');
+
+    const newBook: BookProject = {
+      id: `book-${Date.now()}`,
+      activeChapterId: firstChapterId,
+      activePromptId:
+        params.session.promptId || workspace.systemPrompts[0]?.id || '',
+      activeStyleId: params.session.styleId,
+      adultConfig: { ...params.session.adultConfig },
+      updatedAt: now,
+      metadata: {
+        title: params.session.title.trim() || 'Freestyle Manuscript',
+        subtitle: '',
+        author: currentUser.displayName || 'Author Name',
+        genre: params.session.adultConfig.enabled ? 'Adult Erotica' : 'Fiction',
+        synopsis: params.session.premise.trim(),
+        dedication: '',
+        publisher: '',
+        year: String(new Date().getFullYear()),
+        coverImageUrl: '',
+      },
+      chapters: [
+        {
+          id: firstChapterId,
+          title: 'Chapter 1',
+          status: 'Draft',
+          summary: params.session.premise.trim(),
+          content: combinedProse,
+          alternates: [],
+          updatedAt: now,
+        },
+      ],
+      characters: params.characters.map((c, idx) => ({
+        ...c,
+        id: `char-${Date.now()}-${idx}`,
+        arc: { ...c.arc },
+        includeInContext: true,
+      })),
+      locations: params.locations.map((l, idx) => ({
+        ...l,
+        id: `loc-${Date.now()}-${idx}`,
+        includeInContext: true,
+      })),
+      outline: [],
+      chatHistory: [],
+      savedTwists: [],
+    };
+
+    setWorkspace((prev) => ({
+      ...prev,
+      activeBookId: newBook.id,
+      books: [newBook, ...prev.books],
+    }));
+    setScreen('studio');
+    setActiveView('write');
+  };
+
   // Outline actions
   const handleAddBeat = (act: OutlineBeat['act']) => {
     const beat: OutlineBeat = {
@@ -1306,6 +1485,7 @@ export default function App() {
 
   const topNavItems: Array<{ id: StudioView; label: string }> = [
     { id: 'write', label: 'Manuscript' },
+    { id: 'freestyle', label: 'Freestyle' },
     { id: 'characters', label: 'Characters' },
     { id: 'locations', label: 'Locations' },
     { id: 'outline', label: 'Outline' },
@@ -1327,6 +1507,10 @@ export default function App() {
         onOpenSettings={() => {
           setScreen('studio');
           setActiveView('settings');
+        }}
+        onOpenFreestyle={() => {
+          setScreen('studio');
+          setActiveView('freestyle');
         }}
         onOpenBook={(bookId) => {
           setWorkspace((prev) => ({ ...prev, activeBookId: bookId }));
@@ -1403,21 +1587,23 @@ export default function App() {
         </nav>
 
         <div className="flex items-center shrink-0">
-          <button
-            type="button"
-            onClick={() => {
-              if (focusMode) setFocusMode(false);
-              setAiOpen((v) => !v);
-            }}
-            className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-              aiOpen && !focusMode
-                ? 'bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900'
-                : 'bg-blue-600 text-white hover:bg-blue-700'
-            }`}
-          >
-            <PanelRight className="w-3.5 h-3.5" />
-            <span>{aiOpen && !focusMode ? 'Hide AI' : 'AI Studio'}</span>
-          </button>
+          {activeView !== 'freestyle' && (
+            <button
+              type="button"
+              onClick={() => {
+                if (focusMode) setFocusMode(false);
+                setAiOpen((v) => !v);
+              }}
+              className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                aiOpen && !focusMode
+                  ? 'bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900'
+                  : 'bg-blue-600 text-white hover:bg-blue-700'
+              }`}
+            >
+              <PanelRight className="w-3.5 h-3.5" />
+              <span>{aiOpen && !focusMode ? 'Hide AI' : 'AI Studio'}</span>
+            </button>
+          )}
         </div>
       </header>
 
@@ -1432,6 +1618,7 @@ export default function App() {
             activeView={activeView}
             darkMode={darkMode}
             configuredProvidersCount={configuredProvidersCount}
+            freestyleCount={workspace.freestyleSessions?.length || 0}
             onOpenLibrary={() => {
               setPendingSeriesHubId(null);
               setScreen('library');
@@ -1470,6 +1657,31 @@ export default function App() {
               onRestoreAlternate={handleRestoreAlternate}
               onDeleteAlternate={handleDeleteAlternate}
               textareaRef={textareaRef}
+            />
+          )}
+
+          {activeView === 'freestyle' && (
+            <FreestyleView
+              authToken={authToken}
+              sessions={freestyleSessions}
+              activeSessionId={effectiveFreestyleId}
+              books={workspace.books}
+              seriesList={seriesList}
+              reusableCharacters={reusableCharacters}
+              reusableLocations={reusableLocations}
+              writingStyles={writingStyles}
+              prompts={workspace.systemPrompts}
+              providers={providers}
+              selectedProvider={selectedProvider}
+              selectedModel={selectedModel}
+              onSelectSession={setActiveFreestyleId}
+              onCreateSession={handleCreateFreestyleSession}
+              onUpdateSession={handleUpdateFreestyleSession}
+              onDeleteSession={handleDeleteFreestyleSession}
+              onPromoteToManuscript={handlePromoteFreestyleToManuscript}
+              onSelectProvider={handleSelectProvider}
+              onSelectModel={setSelectedModel}
+              onOpenSettings={() => setActiveView('settings')}
             />
           )}
 
@@ -1610,7 +1822,7 @@ export default function App() {
           )}
         </main>
 
-        {aiOpen && !focusMode && (
+        {aiOpen && !focusMode && activeView !== 'freestyle' && (
           <AICowriterPanel
             authToken={authToken}
             book={activeBook}

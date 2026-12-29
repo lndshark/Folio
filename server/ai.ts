@@ -1,10 +1,17 @@
 import { GoogleGenAI } from '@google/genai';
 import type {
+  AdultWritingConfig,
   AIProviderId,
   BookProject,
+  CharacterProfile,
+  FreestylePaceLength,
   PlotTwistSuggestion,
   ProviderStatus,
+  SensoryCategory,
+  SensoryDetailItem,
+  SensoryIntensity,
   SeriesContextPayload,
+  SettingLocation,
   WritingStylePreset,
 } from '../src/types/studio';
 import {
@@ -378,6 +385,144 @@ export function buildStoryContextBlock(params: {
   return sections.join('\n\n---\n\n');
 }
 
+export function buildFreestyleSystemPrompt(params: {
+  baseSystemPrompt: string;
+  title: string;
+  premise: string;
+  paceLength: FreestylePaceLength;
+  characters: CharacterProfile[];
+  locations: SettingLocation[];
+  writingStyle?: WritingStylePreset | null;
+  adultConfig?: AdultWritingConfig | null;
+}): string {
+  const sections: string[] = [];
+
+  sections.push(
+    params.baseSystemPrompt?.trim() ||
+      'You are the lead fiction author writing a continuous, immersive story steered by the user’s short creative directions.'
+  );
+
+  const lengthDirective =
+    params.paceLength === 'Short Beat (~150w)'
+      ? 'Write a tight, vivid beat of roughly 120–200 words.'
+      : params.paceLength === 'Extended Chapter (~700w)'
+        ? 'Write a rich, fully developed scene of roughly 600–850 words.'
+        : 'Write a cohesive, immersive scene segment of roughly 300–450 words.';
+
+  sections.push(
+    `FREESTYLE LEAD-AUTHOR MODE\n- You take the lead as the narrative author, transforming each user prompt (or autonomous continuation request) directly into seamless, publication-grade story prose.\n- ${lengthDirective}\n- Output ONLY the story prose in clean Markdown. Never include meta-commentary, preambles, acknowledgments, scene labels, or questions at the end.\n- Continue seamlessly from the final beat of the story so far without repeating sentences already written.\n- Actively weave the selected characters, locations, sensory textures, and writing style into the action and dialogue.`
+  );
+
+  const metaLines = [
+    `Story Title: ${params.title?.trim() || 'Untitled Freestyle Story'}`,
+    params.premise?.trim() ? `Premise / Setup: ${params.premise.trim()}` : '',
+  ].filter(Boolean);
+  sections.push(`STORY SETUP\n${metaLines.join('\n')}`);
+
+  if (params.writingStyle) {
+    const ws = params.writingStyle;
+    const styleLines = [
+      `Style Preset: ${ws.name}${ws.genreTag ? ` (${ws.genreTag})` : ''}`,
+      ws.proseCadence ? `Prose Cadence & Rhythm: ${ws.proseCadence}` : '',
+      ws.sensoryEmphasis ? `Sensory Emphasis: ${ws.sensoryEmphasis}` : '',
+      ws.dialogueStyle ? `Dialogue & Vocalization Style: ${ws.dialogueStyle}` : '',
+      ws.pacingNotes ? `Scene Pacing: ${ws.pacingNotes}` : '',
+      ws.avoidances ? `Stylistic Avoidances: ${ws.avoidances}` : '',
+      ws.exampleExcerpt
+        ? `Reference Voice Sample:\n"""\n${ws.exampleExcerpt}\n"""`
+        : '',
+    ].filter(Boolean);
+    if (styleLines.length > 0) {
+      sections.push(`WRITING STYLE GUIDE\n${styleLines.join('\n')}`);
+    }
+  }
+
+  if (params.adultConfig?.enabled) {
+    const ac = params.adultConfig;
+    const explicitDirective =
+      ac.heatLevel === 'Unfiltered Explicit' ||
+      ac.heatLevel === 'Steamy / Explicit'
+        ? 'Write explicit, fully realized adult erotic scenes directly on the page without fading to black, euphemistic dodging, or moralizing commentary. Keep all depicted characters consenting adults.'
+        : ac.heatLevel === 'Sensual / Slow Burn'
+          ? 'Build intense erotic tension, sensory intimacy, and longing with lingering physical detail.'
+          : 'Keep intimacy romantic and emotionally charged without explicit anatomical detail.';
+    const adultLines = [
+      `Mode: Adult Erotica / Mature Fiction (Consensual Adult Characters)`,
+      `Heat / Explicitness Level: ${ac.heatLevel}`,
+      `Vocabulary Register: ${ac.vocabularyRegister}`,
+      `Scene Pacing Focus: ${ac.pacingFocus}`,
+      `Point of View: ${ac.povStyle}`,
+      `Direction: ${explicitDirective}`,
+      ac.themesAndTropes?.trim()
+        ? `Core Themes, Kinks & Tropes: ${ac.themesAndTropes.trim()}`
+        : '',
+      ac.hardLimits?.trim()
+        ? `Author Hard Limits (Strictly Exclude): ${ac.hardLimits.trim()}`
+        : '',
+    ].filter(Boolean);
+    sections.push(`ADULT / EROTICA CRAFT PROFILE\n${adultLines.join('\n')}`);
+  }
+
+  if (params.characters.length > 0) {
+    const charLines = params.characters.map((c) => {
+      const lines = [
+        `- ${c.name} (${c.role}${c.archetype ? `, ${c.archetype}` : ''})`,
+        c.ageAndBuild?.trim()
+          ? `  Age & Physical Build: ${c.ageAndBuild.trim()}`
+          : '',
+        c.appearanceAndVoice?.trim()
+          ? `  Appearance & Voice: ${c.appearanceAndVoice.trim()}`
+          : '',
+        c.motivation?.trim() ? `  Motivation: ${c.motivation.trim()}` : '',
+        c.flawOrWound?.trim()
+          ? `  Core Flaw/Wound: ${c.flawOrWound.trim()}`
+          : '',
+        c.relationships?.trim()
+          ? `  Relationships: ${c.relationships.trim()}`
+          : '',
+        c.chemistryAndDynamics?.trim()
+          ? `  Chemistry & Intimate Dynamics: ${c.chemistryAndDynamics.trim()}`
+          : '',
+        c.sensoryCuesAndKinks?.trim()
+          ? `  Sensory Cues, Turn-Ons & Vocalization: ${c.sensoryCuesAndKinks.trim()}`
+          : '',
+        c.boundariesAndLimits?.trim()
+          ? `  Boundaries, Consent & Limits: ${c.boundariesAndLimits.trim()}`
+          : '',
+      ].filter(Boolean);
+      return lines.join('\n');
+    });
+    sections.push(`ACTIVE CAST / CHARACTER SHEETS\n${charLines.join('\n')}`);
+  }
+
+  if (params.locations.length > 0) {
+    const locLines = params.locations.map((loc) => {
+      const lines = [
+        `- ${loc.name} (${loc.category})`,
+        loc.atmosphereAndMood?.trim()
+          ? `  Atmosphere & Mood: ${loc.atmosphereAndMood.trim()}`
+          : '',
+        loc.lightingAndColor?.trim()
+          ? `  Lighting & Palette: ${loc.lightingAndColor.trim()}`
+          : '',
+        loc.sensoryDetails?.trim()
+          ? `  Sensory Details: ${loc.sensoryDetails.trim()}`
+          : '',
+        loc.privacyAndStakes?.trim()
+          ? `  Privacy, Acoustics & Stakes: ${loc.privacyAndStakes.trim()}`
+          : '',
+        loc.keyPropsAndLayout?.trim()
+          ? `  Layout & Props: ${loc.keyPropsAndLayout.trim()}`
+          : '',
+      ].filter(Boolean);
+      return lines.join('\n');
+    });
+    sections.push(`ACTIVE LOCATIONS & SETTINGS\n${locLines.join('\n')}`);
+  }
+
+  return sections.join('\n\n---\n\n');
+}
+
 interface StreamOptions {
   provider: AIProviderId;
   model: string;
@@ -700,3 +845,168 @@ export async function generatePlotTwists(params: {
         : 'Act II',
   }));
 }
+
+export async function generateSensoryVocabulary(params: {
+  provider: AIProviderId;
+  model: string;
+  book: BookProject;
+  writingStyle?: WritingStylePreset | null;
+  seriesContext?: SeriesContextPayload | null;
+  senseFilter: 'All' | SensoryCategory;
+  intensityFilter: 'Auto' | SensoryIntensity;
+  focusPrompt: string;
+  systemPrompt: string;
+}): Promise<SensoryDetailItem[]> {
+  const context = buildStoryContextBlock({
+    book: params.book,
+    activeChapterId: params.book.activeChapterId,
+    includeCharacters: true,
+    includeLocations: true,
+    includeOutline: false,
+    includeChapter: true,
+    includeSeries: false,
+    includeStyle: true,
+    writingStyle: params.writingStyle,
+    seriesContext: params.seriesContext,
+  });
+
+  const senseDirective =
+    params.senseFilter === 'All'
+      ? 'Generate 6 vivid sensory vocabulary details split evenly across Touch (2), Scent (2), and Temperature (2).'
+      : `Generate 6 vivid, distinct sensory vocabulary details focused exclusively on ${params.senseFilter}.`;
+
+  const intensityDirective =
+    params.intensityFilter === 'Auto'
+      ? params.book.adultConfig?.enabled
+        ? `Match the active Adult / Erotica Craft Profile (${params.book.adultConfig.heatLevel}, ${params.book.adultConfig.vocabularyRegister}). Use visceral or explicit sensory language directly without euphemisms.`
+        : 'Match the emotional register and genre of the active chapter (Subtle or Visceral).'
+      : `Calibrate every detail specifically to "${params.intensityFilter}" intensity${
+          params.intensityFilter === 'Explicit'
+            ? ' (uninhibited, direct, anatomical adult erotic sensory clarity without euphemisms)'
+            : ''
+        }.`;
+
+  const userPrompt = `${context}\n\nTASK:\n${senseDirective}\n${intensityDirective}\nGround every detail in the active chapter's characters, physical build, setting/location textures, and writing style. Avoid clichés.\nFor each item, provide:\n- "sense": one of "Touch", "Scent", "Temperature"\n- "intensity": one of "Subtle", "Visceral", "Explicit"\n- "phrase": a compact, evocative 6-16 word sensory phrase ready to drop into a sentence\n- "sentenceExample": one complete, polished narrative sentence demonstrating the phrase inside the current scene\n${params.focusPrompt ? `Writer focus / cue: ${params.focusPrompt}\n` : ''}Return valid JSON with a top-level "items" array.`;
+
+  const systemInstruction = `${params.systemPrompt}\n\nYou must respond strictly with valid JSON matching the requested schema.`;
+
+  let rawJson = '';
+
+  if (params.provider === 'gemini') {
+    const ai = getGeminiClient();
+    const model = GEMINI_MODELS.includes(params.model)
+      ? params.model
+      : GEMINI_MODELS[0];
+
+    const interaction = await ai.interactions.create({
+      model,
+      input: userPrompt,
+      system_instruction: systemInstruction,
+      store: false,
+      response_format: {
+        type: 'text',
+        mime_type: 'application/json',
+        schema: {
+          type: 'object',
+          properties: {
+            items: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  sense: {
+                    type: 'string',
+                    enum: ['Touch', 'Scent', 'Temperature'],
+                  },
+                  intensity: {
+                    type: 'string',
+                    enum: ['Subtle', 'Visceral', 'Explicit'],
+                  },
+                  phrase: { type: 'string' },
+                  sentenceExample: { type: 'string' },
+                },
+                required: ['sense', 'intensity', 'phrase', 'sentenceExample'],
+              },
+            },
+          },
+          required: ['items'],
+        },
+      },
+    });
+    rawJson = interaction.output_text?.trim() || '{"items":[]}';
+  } else if (params.provider === 'openai') {
+    const key = getEffectiveSecret('OPENAI_API_KEY');
+    if (!key)
+      throw new Error('OPENAI_API_KEY is not configured. Set it in Settings.');
+    rawJson = await generateJsonOpenAICompatible(
+      OPENAI_BASE_URL,
+      key,
+      params.model,
+      systemInstruction,
+      userPrompt
+    );
+  } else if (params.provider === 'grok') {
+    const key = getEffectiveSecret('XAI_API_KEY');
+    if (!key)
+      throw new Error('XAI_API_KEY is not configured. Set it in Settings.');
+    rawJson = await generateJsonOpenAICompatible(
+      GROK_BASE_URL,
+      key,
+      params.model,
+      systemInstruction,
+      userPrompt
+    );
+  } else if (params.provider === 'local') {
+    const baseUrl = getEffectiveLocalLlmBaseUrl();
+    if (!baseUrl) {
+      throw new Error(
+        'Local LLM endpoint is not configured. Select a preset in Settings.'
+      );
+    }
+    rawJson = await generateJsonOpenAICompatible(
+      baseUrl,
+      getEffectiveSecret('LOCAL_LLM_API_KEY'),
+      params.model,
+      systemInstruction,
+      userPrompt
+    );
+  } else {
+    throw new Error('Unsupported AI provider.');
+  }
+
+  const cleaned = rawJson
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+
+  const parsed = JSON.parse(cleaned) as {
+    items?: Array<Partial<SensoryDetailItem>>;
+  };
+  const list = Array.isArray(parsed.items) ? parsed.items : [];
+
+  return list
+    .filter((item) => typeof item.phrase === 'string' && item.phrase.trim())
+    .slice(0, 8)
+    .map((item, idx) => ({
+      id: `sensory-${Date.now()}-${idx}`,
+      sense:
+        item.sense === 'Touch' ||
+        item.sense === 'Scent' ||
+        item.sense === 'Temperature'
+          ? item.sense
+          : params.senseFilter === 'All'
+            ? 'Touch'
+            : params.senseFilter,
+      intensity:
+        item.intensity === 'Subtle' ||
+        item.intensity === 'Visceral' ||
+        item.intensity === 'Explicit'
+          ? item.intensity
+          : params.intensityFilter === 'Auto'
+            ? 'Visceral'
+            : params.intensityFilter,
+      phrase: String(item.phrase || '').trim(),
+      sentenceExample: String(item.sentenceExample || '').trim(),
+    }));
+}
+

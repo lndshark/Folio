@@ -6,6 +6,7 @@ export type TensionLevel = 'Calm' | 'Rising' | 'High' | 'Climax';
 
 export type StudioView =
   | 'write'
+  | 'freestyle'
   | 'characters'
   | 'locations'
   | 'outline'
@@ -218,6 +219,18 @@ export interface PlotTwistSuggestion {
   suggestedAct: 'Act I' | 'Act II' | 'Act III';
 }
 
+export type SensoryCategory = 'Touch' | 'Scent' | 'Temperature';
+
+export type SensoryIntensity = 'Subtle' | 'Visceral' | 'Explicit';
+
+export interface SensoryDetailItem {
+  id: string;
+  sense: SensoryCategory;
+  intensity: SensoryIntensity;
+  phrase: string;
+  sentenceExample: string;
+}
+
 export interface BookProject {
   id: string;
   seriesId?: string;
@@ -236,6 +249,34 @@ export interface BookProject {
   updatedAt: string;
 }
 
+export type FreestylePaceLength =
+  | 'Short Beat (~150w)'
+  | 'Standard Scene (~350w)'
+  | 'Extended Chapter (~700w)';
+
+export interface FreestyleTurn {
+  id: string;
+  direction: string;
+  prose: string;
+  provider?: AIProviderId;
+  model?: string;
+  createdAt: string;
+}
+
+export interface FreestyleSession {
+  id: string;
+  title: string;
+  premise: string;
+  selectedCharacterIds: string[];
+  selectedLocationIds: string[];
+  styleId?: string;
+  promptId: string;
+  adultConfig: AdultWritingConfig;
+  paceLength: FreestylePaceLength;
+  turns: FreestyleTurn[];
+  updatedAt: string;
+}
+
 export interface WorkspaceData {
   books: BookProject[];
   series: StorySeries[];
@@ -244,6 +285,7 @@ export interface WorkspaceData {
   writingStyles?: WritingStylePreset[];
   reusableCharacters?: CharacterProfile[];
   reusableLocations?: SettingLocation[];
+  freestyleSessions?: FreestyleSession[];
 }
 
 export interface ProviderStatus {

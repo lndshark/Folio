@@ -29,6 +29,7 @@ interface LibraryViewProps {
   onClearInitialSeriesHub?: () => void;
   onToggleTheme: () => void;
   onOpenSettings: () => void;
+  onOpenFreestyle: () => void;
   onOpenBook: (bookId: string) => void;
   onCreateBook: (params: {
     title: string;
@@ -70,6 +71,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   onClearInitialSeriesHub,
   onToggleTheme,
   onOpenSettings,
+  onOpenFreestyle,
   onOpenBook,
   onCreateBook,
   onDeleteBook,
@@ -234,6 +236,13 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
               </button>
             );
           })}
+          <button
+            type="button"
+            onClick={onOpenFreestyle}
+            className="py-1 transition-colors whitespace-nowrap shrink-0 border-b-2 border-transparent text-zinc-500 dark:text-zinc-400 hover:text-blue-600 dark:hover:text-blue-400"
+          >
+            Freestyle Mode
+          </button>
         </nav>
 
         <div className="flex items-center gap-2 shrink-0">

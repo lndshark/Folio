@@ -30,8 +30,9 @@ import type {
   WritingStylePreset,
 } from '../types/studio';
 import { DEFAULT_ADULT_CONFIG } from '../data/starterWorkspace';
+import { SensoryGeneratorTab } from './SensoryGeneratorTab';
 
-export type AIPanelTab = 'chat' | 'alternates' | 'twists';
+export type AIPanelTab = 'chat' | 'alternates' | 'twists' | 'sensory';
 
 const QUICK_HEAT_LEVELS: HeatLevel[] = [
   'Closed Door',
@@ -670,12 +671,13 @@ export const AICowriterPanel: React.FC<AICowriterPanelProps> = ({
         )}
 
         {/* Mode Tabs */}
-        <div className="grid grid-cols-3 gap-1 p-1 rounded-lg bg-zinc-100 dark:bg-zinc-900">
+        <div className="grid grid-cols-4 gap-1 p-1 rounded-lg bg-zinc-100 dark:bg-zinc-900">
           {(
             [
               { id: 'chat', label: 'Co-Write' },
               { id: 'alternates', label: 'Alt Scenes' },
-              { id: 'twists', label: 'Plot Twists' },
+              { id: 'twists', label: 'Twists' },
+              { id: 'sensory', label: 'Sensory' },
             ] as const
           ).map((tab) => (
             <button
@@ -1150,6 +1152,31 @@ export const AICowriterPanel: React.FC<AICowriterPanelProps> = ({
             </div>
           )}
         </div>
+      )}
+
+      {/* TAB 4: SENSORY VOCABULARY GENERATOR */}
+      {activeTab === 'sensory' && (
+        <SensoryGeneratorTab
+          authToken={authToken}
+          book={book}
+          seriesContext={seriesContext && includeSeries ? seriesContext : null}
+          writingStyle={includeStyle ? activeStyle : null}
+          systemPrompt={activePromptPreset?.content || ''}
+          selectedProvider={selectedProvider}
+          selectedModel={selectedModel}
+          adultModeEnabled={effectiveAdult.enabled}
+          onInsertAtCursor={onInsertAtCursor}
+          onAppendToCoWritePrompt={(cue) => {
+            setChatInput((prev) => {
+              const trimmed = prev.trim();
+              if (!trimmed) {
+                return `Weave these sensory details naturally into the next beat of the scene:\n- ${cue}`;
+              }
+              return `${trimmed}\n- ${cue}`;
+            });
+          }}
+          onJumpToCoWrite={() => onChangeTab('chat')}
+        />
       )}
     </aside>
   );
